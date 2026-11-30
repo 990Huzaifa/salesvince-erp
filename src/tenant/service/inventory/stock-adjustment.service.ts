@@ -20,10 +20,16 @@ import {
   ReferenceType,
   StockBalance,
 } from 'src/tenant-db/entities/stock.entity';
+import {
+  AccountTransactionReferenceType,
+  Transaction,
+} from 'src/tenant-db/entities/transaction.entity';
+import { resolveInventoryControlAccount } from 'src/tenant-db/helpers/sales-revenue-chart-of-account.helper';
 import { CreateStockAdjustmentDto } from '../../dto/stock-adjustment/create-stock-adjustment.dto';
 import { UpdateStockAdjustmentDto } from '../../dto/stock-adjustment/update-stock-adjustment.dto';
 import { CreateStockAdjustmentItemDto } from '../../dto/stock-adjustment/create-stock-adjustment-item.dto';
-import { StockService } from '../stock.service';
+import { StockService, ConsumeStockLineResult } from '../stock.service';
+import { TransactionService } from '../transaction.service';
 import { ActivityLogService } from '../activity-log.service';
 
 const ADJUSTMENT_NUMBER_PREFIX = 'ADJ';
@@ -45,6 +51,7 @@ type ResolvedAdjustmentLine = {
 export class StockAdjustmentService {
   constructor(
     private readonly stockService: StockService,
+    private readonly transactionService: TransactionService,
     private readonly activityLogService: ActivityLogService,
   ) {}
 
@@ -386,6 +393,90 @@ export class StockAdjustmentService {
     return adjustment;
   }
 
+  private computeIncreaseInventoryAmount(
+    items: StockAdjustmentItem[],
+  ): number {
+    let total = 0;
+    for (const item of items) {
+      total +=
+        Number(item.quantity ?? 0) * Number(item.purchaseUnitPrice ?? 0);
+    }
+    return this.roundAmount(total);
+  }
+
+  private computeDecreaseInventoryAmount(
+    results: ConsumeStockLineResult[],
+  ): number {
+    let total = 0;
+    for (const result of results) {
+      for (const allocation of result.batchAllocations ?? []) {
+        total +=
+          Number(allocation.quantity ?? 0) *
+          Number(allocation.purchaseUnitPrice ?? 0);
+      }
+    }
+    return this.roundAmount(total);
+  }
+
+  /**
+   * Single-sided Inventory posts for adjustment value (no contra):
+   * INCREASE → Dr Inventory; DECREASE → Cr Inventory (batch cost).
+   * Idempotent on referenceId so approve retries do not double-post.
+   */
+  private async postStockAdjustmentInventoryLedger(
+    manager: EntityManager,
+    adjustment: StockAdjustment,
+    increaseAmount: number,
+    decreaseAmount: number,
+  ): Promise<void> {
+    if (increaseAmount <= 0 && decreaseAmount <= 0) {
+      return;
+    }
+
+    const existing = await manager.getRepository(Transaction).findOne({
+      where: {
+        businessId: adjustment.businessId,
+        referenceType: AccountTransactionReferenceType.STOCK_ADJUSTMENT,
+        referenceId: adjustment.id,
+      },
+    });
+    if (existing) {
+      return;
+    }
+
+    const inventory = await resolveInventoryControlAccount(
+      manager,
+      adjustment.businessId,
+    );
+
+    const transactionDate = new Date(adjustment.adjustmentDate);
+    const description = `Stock adjustment ${adjustment.adjustmentNumber}`;
+
+    if (increaseAmount > 0) {
+      await this.transactionService.postDirectLedgerEntry(manager, {
+        businessId: adjustment.businessId,
+        chartOfAccountId: inventory.id,
+        referenceType: AccountTransactionReferenceType.STOCK_ADJUSTMENT,
+        referenceId: adjustment.id,
+        transactionDate,
+        description: `${description} (increase)`,
+        debitAmount: increaseAmount,
+      });
+    }
+
+    if (decreaseAmount > 0) {
+      await this.transactionService.postDirectLedgerEntry(manager, {
+        businessId: adjustment.businessId,
+        chartOfAccountId: inventory.id,
+        referenceType: AccountTransactionReferenceType.STOCK_ADJUSTMENT,
+        referenceId: adjustment.id,
+        transactionDate,
+        description: `${description} (decrease)`,
+        creditAmount: decreaseAmount,
+      });
+    }
+  }
+
   private async postStockAdjustment(
     manager: EntityManager,
     adjustment: StockAdjustment,
@@ -415,8 +506,9 @@ export class StockAdjustmentService {
       );
     }
 
+    let decreaseResults: ConsumeStockLineResult[] = [];
     if (decreaseLines.length) {
-      await this.stockService.consumeStockOut(manager, {
+      decreaseResults = await this.stockService.consumeStockOut(manager, {
         businessId: adjustment.businessId,
         warehouseId: adjustment.warehouseId,
         referenceType: ReferenceType.ADJUSTMENT,
@@ -447,6 +539,13 @@ export class StockAdjustmentService {
         })),
       });
     }
+
+    await this.postStockAdjustmentInventoryLedger(
+      manager,
+      adjustment,
+      this.computeIncreaseInventoryAmount(increaseLines),
+      this.computeDecreaseInventoryAmount(decreaseResults),
+    );
   }
 
   async create(

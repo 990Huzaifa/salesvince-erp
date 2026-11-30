@@ -19,10 +19,16 @@ import {
   Uom,
 } from 'src/tenant-db/entities/product.entity';
 import { ReferenceType } from 'src/tenant-db/entities/stock.entity';
+import {
+  AccountTransactionReferenceType,
+  Transaction,
+} from 'src/tenant-db/entities/transaction.entity';
+import { resolveInventoryControlAccount } from 'src/tenant-db/helpers/sales-revenue-chart-of-account.helper';
 import { CreateOpeningStockDto } from '../../dto/opening-stock/create-opening-stock.dto';
 import { UpdateOpeningStockDto } from '../../dto/opening-stock/update-opening-stock.dto';
 import { CreateOpeningStockItemDto } from '../../dto/opening-stock/create-opening-stock-item.dto';
 import { StockService } from '../stock.service';
+import { TransactionService } from '../transaction.service';
 import { ActivityLogService } from '../activity-log.service';
 import { NotificationService } from '../notification.service';
 import { TenantJob, TenantJobService } from '../tenant-job.service';
@@ -90,6 +96,7 @@ type OpeningImportRow = {
 export class OpeningStockService {
   constructor(
     private readonly stockService: StockService,
+    private readonly transactionService: TransactionService,
     private readonly activityLogService: ActivityLogService,
     private readonly notificationService: NotificationService,
     private readonly tenantJobService: TenantJobService,
@@ -357,6 +364,55 @@ export class OpeningStockService {
     return opening;
   }
 
+  private computeOpeningInventoryAmount(opening: OpeningStock): number {
+    let total = 0;
+    for (const item of opening.items ?? []) {
+      total +=
+        Number(item.quantity ?? 0) * Number(item.purchaseUnitPrice ?? 0);
+    }
+    return this.roundAmount(total);
+  }
+
+  /**
+   * Single-sided Inventory debit for opening stock value (no contra).
+   * Idempotent on referenceId so approve/import retries do not double-post.
+   */
+  private async postOpeningStockInventoryLedger(
+    manager: EntityManager,
+    opening: OpeningStock,
+  ): Promise<void> {
+    const amount = this.computeOpeningInventoryAmount(opening);
+    if (amount <= 0) {
+      return;
+    }
+
+    const existing = await manager.getRepository(Transaction).findOne({
+      where: {
+        businessId: opening.businessId,
+        referenceType: AccountTransactionReferenceType.OPENING_STOCK,
+        referenceId: opening.id,
+      },
+    });
+    if (existing) {
+      return;
+    }
+
+    const inventory = await resolveInventoryControlAccount(
+      manager,
+      opening.businessId,
+    );
+
+    await this.transactionService.postDirectLedgerEntry(manager, {
+      businessId: opening.businessId,
+      chartOfAccountId: inventory.id,
+      referenceType: AccountTransactionReferenceType.OPENING_STOCK,
+      referenceId: opening.id,
+      transactionDate: new Date(opening.openingDate),
+      description: `Opening stock ${opening.openingNumber}`,
+      debitAmount: amount,
+    });
+  }
+
   private async postOpeningStock(
     manager: EntityManager,
     opening: OpeningStock,
@@ -384,6 +440,8 @@ export class OpeningStockService {
         expiryDate: item.expiryDate ?? null,
       })),
     });
+
+    await this.postOpeningStockInventoryLedger(manager, opening);
   }
 
   private async persistOpeningDocument(
