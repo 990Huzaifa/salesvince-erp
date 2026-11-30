@@ -161,6 +161,7 @@ import { ProductPricingUpdateService } from './service/inventory/product-pricing
 import { WarehouseSlipPdfService } from './service/warehouse-slip-pdf.service';
 import { BatchPurchaseLinkBackfillService } from './service/inventory/batch-purchase-link-backfill.service';
 import { MissingTradingLedgerBackfillService } from './service/missing-trading-ledger-backfill.service';
+import { InventoryLedgerRepairService } from './service/inventory-ledger-repair.service';
 import { InventoryForecastController } from './controller/inventory-forecast.controller';
 import { InventoryForecastService } from './service/inventory/forecast/inventory-forecast.service';
 import { InventoryForecastMetricsService } from './service/inventory/forecast/inventory-forecast-metrics.service';
@@ -408,6 +409,7 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     WarehouseSlipPdfService,
     BatchPurchaseLinkBackfillService,
     MissingTradingLedgerBackfillService,
+    InventoryLedgerRepairService,
     InventoryForecastService,
     InventoryForecastMetricsService,
     InventoryForecastChartService,

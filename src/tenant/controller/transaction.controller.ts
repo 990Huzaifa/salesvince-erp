@@ -23,7 +23,9 @@ import { TenantJwtAuthGuard } from "src/auth/tenant-jwt-auth.guard";
 import { TenantJwtGuard } from "src/common/guards/tenant-jwt.guard";
 import { RequirePermissions } from "src/auth/require-permission.decorator";
 import { BackfillTradingLedgerDto } from "../dto/transaction/backfill-trading-ledger.dto";
+import { RepairInventoryLedgerDto } from "../dto/transaction/repair-inventory-ledger.dto";
 import { MissingTradingLedgerBackfillService } from "../service/missing-trading-ledger-backfill.service";
+import { InventoryLedgerRepairService } from "../service/inventory-ledger-repair.service";
 import { TransactionService } from "../service/transaction.service";
 
 @Controller('tenant/transactions')
@@ -38,6 +40,7 @@ export class TransactionController {
     constructor(
         private readonly transactionService: TransactionService,
         private readonly missingTradingLedgerBackfillService: MissingTradingLedgerBackfillService,
+        private readonly inventoryLedgerRepairService: InventoryLedgerRepairService,
     ) { }
 
     @Get('')
@@ -144,6 +147,28 @@ export class TransactionController {
             tenantDb,
             tenantCode,
             user,
+            dto ?? {},
+        );
+    }
+
+    /**
+     * Repair missing Inventory (`1-1-4`) ledger rows for approved opening stock
+     * and stock adjustments (single-sided Dr/Cr). Stock is never touched.
+     * Default dryRun=true — apply needs confirm=REPAIR_INVENTORY_LEDGER.
+     * Ends with Inventory account ledger recalculation when applied.
+     */
+    @Post('repair-inventory-ledger')
+    @RequirePermissions('RECALCULATE_LEDGER')
+    repairInventoryLedger(
+        @TenantConnection() tenantDb: DataSource,
+        @Req() req: Request,
+        @Body() dto: RepairInventoryLedgerDto,
+    ) {
+        const user = req.user as TenantRequestUser;
+        return this.inventoryLedgerRepairService.repair(
+            tenantDb,
+            user.businessId,
+            user.userId,
             dto ?? {},
         );
     }
