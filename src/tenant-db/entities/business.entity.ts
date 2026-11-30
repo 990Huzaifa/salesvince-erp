@@ -30,6 +30,7 @@ import { SaleReturn } from './sale-return.entity';
 import { StockTransfer } from './stock-transfer.entity';
 import { OpeningStock } from './opening-stock.entity';
 import { StockAdjustment } from './stock-adjustment.entity';
+import { ProductPricingUpdate } from './product-pricing-update.entity';
 import {
     Department,
     Designation,
@@ -160,6 +161,13 @@ export class Business {
         onDelete: 'CASCADE',
     })
     stockAdjustments: StockAdjustment[];
+
+    @OneToMany(
+        () => ProductPricingUpdate,
+        (productPricingUpdate) => productPricingUpdate.business,
+        { onDelete: 'CASCADE' },
+    )
+    productPricingUpdates: ProductPricingUpdate[];
 
     @OneToMany(() => PurchaseInvoice, (purchaseInvoice) => purchaseInvoice.business, { onDelete: 'CASCADE' })
     purchaseInvoices: PurchaseInvoice[];

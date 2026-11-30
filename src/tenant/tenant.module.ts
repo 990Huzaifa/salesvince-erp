@@ -149,6 +149,7 @@ import { InventoryController } from './controller/inventory.controller';
 import { StockTransferController } from './controller/stock-transfer.controller';
 import { OpeningStockController } from './controller/opening-stock.controller';
 import { StockAdjustmentController } from './controller/stock-adjustment.controller';
+import { ProductPricingUpdateController } from './controller/product-pricing-update.controller';
 import { InventoryBalanceService } from './service/inventory/inventory-balance.service';
 import { InventoryBatchService } from './service/inventory/inventory-batch.service';
 import { InventoryMovementService } from './service/inventory/inventory-movement.service';
@@ -156,6 +157,7 @@ import { ProductMergeService } from './service/inventory/product-merge.service';
 import { StockTransferService } from './service/inventory/stock-transfer.service';
 import { OpeningStockService } from './service/inventory/opening-stock.service';
 import { StockAdjustmentService } from './service/inventory/stock-adjustment.service';
+import { ProductPricingUpdateService } from './service/inventory/product-pricing-update.service';
 import { WarehouseSlipPdfService } from './service/warehouse-slip-pdf.service';
 import { BatchPurchaseLinkBackfillService } from './service/inventory/batch-purchase-link-backfill.service';
 import { MissingTradingLedgerBackfillService } from './service/missing-trading-ledger-backfill.service';
@@ -288,6 +290,7 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     StockTransferController,
     OpeningStockController,
     StockAdjustmentController,
+    ProductPricingUpdateController,
     InventoryForecastController,
     ActivityLogController,
     DepartmentController,
@@ -400,6 +403,7 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     StockTransferService,
     OpeningStockService,
     StockAdjustmentService,
+    ProductPricingUpdateService,
     BusinessSettingsService,
     WarehouseSlipPdfService,
     BatchPurchaseLinkBackfillService,

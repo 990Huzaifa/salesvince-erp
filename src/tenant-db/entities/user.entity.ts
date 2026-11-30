@@ -17,6 +17,7 @@ import { DeleteUserRequest } from './delete-user-request.entity';
 import { StockTransfer } from './stock-transfer.entity';
 import { OpeningStock } from './opening-stock.entity';
 import { StockAdjustment } from './stock-adjustment.entity';
+import { ProductPricingUpdate } from './product-pricing-update.entity';
 
 export enum UserStatus {
     ACTIVE = 'ACTIVE',
@@ -120,6 +121,13 @@ export class User {
         onDelete: 'CASCADE',
     })
     stockAdjustments: StockAdjustment[];
+
+    @OneToMany(
+        () => ProductPricingUpdate,
+        (productPricingUpdate) => productPricingUpdate.createdByUser,
+        { onDelete: 'CASCADE' },
+    )
+    productPricingUpdates: ProductPricingUpdate[];
 
     @OneToMany(() => PurchaseOrder, (purchaseOrder) => purchaseOrder.createdByUser, { onDelete: 'CASCADE' })
     purchaseOrders: PurchaseOrder[];
