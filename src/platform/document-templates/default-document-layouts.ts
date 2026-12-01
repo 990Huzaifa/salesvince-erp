@@ -154,10 +154,42 @@ function pageStyles(paper: Paper) {
   `;
 }
 
-function document(title: string, reference: string, body: string, paper: Paper = 'A4', heading = title) {
+const transactionStyles = `
+  .sheet.transaction-layout{
+    --transaction-accent:color-mix(in srgb,var(--accent) 42%,#151922);
+    --panel:color-mix(in srgb,var(--accent) 8%,#fff);
+    font:10pt/1.24 Arial,Helvetica,sans-serif;
+    font-variant-numeric:tabular-nums;
+  }
+  @supports(color:oklch(from #fff min(l,.50) c h)){
+    .sheet.transaction-layout{--transaction-accent:oklch(from var(--accent) min(l,.50) c h)}
+  }
+  .sheet.transaction-layout h1{font-size:24pt}
+  .sheet.transaction-layout h2{font-size:9.5pt;letter-spacing:.55pt}
+  .sheet.transaction-layout .brand-text{font-size:9.25pt}
+  .sheet.transaction-layout .brand-text strong{font-size:16pt}
+  .sheet.transaction-layout .brand-logo img{max-height:38pt!important}
+  .sheet.transaction-layout .header{border-bottom-color:var(--transaction-accent)}
+  .sheet.transaction-layout .brand .brand-logo,
+  .sheet.transaction-layout .heading .document-number,
+  .sheet.transaction-layout .total:not(.filled) strong{color:var(--transaction-accent)}
+  .sheet.transaction-layout .document-number{font-size:11.25pt}
+  .sheet.transaction-layout .cards{margin:9pt 0 11pt}
+  .sheet.transaction-layout .party strong{font-size:13pt}
+  .sheet.transaction-layout .field dt{font-size:9.25pt}
+  .sheet.transaction-layout .records th{font-size:9.5pt}
+  .sheet.transaction-layout .records :is(th,td):first-child{white-space:nowrap}
+  .sheet.transaction-layout .records tbody td:first-child{color:var(--muted)}
+  .sheet.transaction-layout .total:not(.filled) strong{font-size:16pt}
+  .sheet.transaction-layout section.balance[aria-label]{background:var(--transaction-accent)}
+  .sheet.transaction-layout section.balance[aria-label],
+  .sheet.transaction-layout section.balance[aria-label] h2{color:#fff}
+`;
+
+function document(title: string, reference: string, body: string, paper: Paper = 'A4', heading = title, transactionLayout = false) {
   return `<!doctype html>${DOCUMENT_LAYOUT_MARKER}<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${title}</title><style>${pageStyles(paper)}</style></head><body>
-    <main class="sheet${paper === 'A5 landscape' ? ' compact' : ''}">
+  <title>${title}</title><style>${pageStyles(paper)}${transactionLayout ? transactionStyles : ''}</style></head><body>
+    <main class="sheet${paper === 'A5 landscape' ? ' compact' : ''}${transactionLayout ? ' transaction-layout' : ''}">
       <header class="header"><div class="brand"><div class="brand-logo">{{companyInfo.initials}}</div><div class="brand-text">
         <strong>${bind('companyInfo.name', 'companyInfo.legalName')}</strong><div>{{companyInfo.address}}</div>
         <div><span class="phone">{{companyInfo.mobile}}</span><span class="support">{{companyInfo.supportPhone}}</span></div>
@@ -183,7 +215,7 @@ function transaction(title: string, path: 'invoice' | 'order' | 'purchaseOrder',
       field('Currency', currency.replace('class="currency"', 'class="currency currency-detail"'))),
   );
   const records = table(`${path}.items`, [
-    { label: 'ID', value: value('product_id', 'product.skuCode', 'skuCode', 'service.code', 'lineNumber'), width: '6%' },
+    { label: 'S. No.', value: value('lineNumber'), width: '6%' },
     { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) },
     { label: 'Qty', value: `${quantity('quantity', 'qty')} ${value('measurement_unit', 'uom.name', 'uomString')}`, width: '11%', right: true },
     { label: 'Unit price', value: money('unit_price', purchase ? 'purchaseUnitPrice' : 'saleUnitPrice', 'rate'), width: '11%', right: true },
@@ -202,7 +234,7 @@ function transaction(title: string, path: 'invoice' | 'order' | 'purchaseOrder',
     <div><h2>Previous balance</h2><strong>${money(`${path}.previous_balance`)}</strong></div><b>+</b>
     <div><h2>This bill</h2><strong>${money(`${path}.this_bill`)}</strong></div><b>=</b>
     <div><h2>Current balance</h2><strong>${currency} ${money(`${path}.current_balance`)}</strong></div></section>`;
-  return document(title, reference, fields + records + summary(words(...amounts), totals) + balance);
+  return document(title, reference, fields + records + summary(words(...amounts), totals) + balance, 'A4', title, true);
 }
 
 function voucher() {
