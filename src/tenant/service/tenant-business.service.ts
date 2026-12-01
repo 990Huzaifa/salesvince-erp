@@ -182,6 +182,7 @@ export class TenantBusinessService {
           name,
           code,
           legalName: dto.legalName?.trim() ?? null,
+          customerSupportNumber: dto.customerSupportNumber?.trim() || null,
           logo: logoAsset ? this.s3Service.getObjectUrl(logoAsset.s3Key) : null,
           status: BusinessStatus.ACTIVE,
         }),
@@ -285,6 +286,11 @@ export class TenantBusinessService {
 
     if (dto.phone !== undefined) {
       business.phone = dto.phone?.trim() || null;
+    }
+
+    if (dto.customerSupportNumber !== undefined) {
+      business.customerSupportNumber =
+        dto.customerSupportNumber?.trim() || null;
     }
 
     const updated = await tenantDb.transaction(async (manager) => {

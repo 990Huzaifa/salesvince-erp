@@ -1,4 +1,11 @@
-import { IsOptional, IsString, IsUUID, MinLength, ValidateIf } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class UpdateTenantBusinessDto {
   @IsOptional()
@@ -18,6 +25,11 @@ export class UpdateTenantBusinessDto {
   @IsOptional()
   @IsString()
   phone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  customerSupportNumber?: string | null;
 
   @IsOptional()
   @ValidateIf((_, value) => value !== null)

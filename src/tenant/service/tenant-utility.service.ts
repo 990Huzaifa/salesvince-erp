@@ -85,7 +85,15 @@ export class TenantUtilityService {
 
   async getBusinesses(tenantDb: DataSource) {
     const businesses = await tenantDb.getRepository(Business).find({
-      select: ['id', 'name', 'code', 'legalName', 'currency', 'status'],
+      select: [
+        'id',
+        'name',
+        'code',
+        'legalName',
+        'currency',
+        'status',
+        'customerSupportNumber',
+      ],
       where: { deletedAt: null },
       order: { name: 'ASC' },
     });

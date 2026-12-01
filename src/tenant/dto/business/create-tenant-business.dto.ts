@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class CreateTenantBusinessDto {
   @IsString()
@@ -8,6 +8,11 @@ export class CreateTenantBusinessDto {
   @IsOptional()
   @IsString()
   legalName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  customerSupportNumber?: string | null;
 
   @IsOptional()
   @IsUUID('4')

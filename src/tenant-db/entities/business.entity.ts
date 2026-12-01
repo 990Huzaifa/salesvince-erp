@@ -70,6 +70,9 @@ export class Business {
     @Column({ type: 'varchar', length: 50, nullable: true })
     phone: string | null;
 
+    @Column({ type: 'varchar', length: 50, nullable: true })
+    customerSupportNumber: string | null;
+
     @Column({ type: 'text', nullable: true })
     address: string | null;
 
