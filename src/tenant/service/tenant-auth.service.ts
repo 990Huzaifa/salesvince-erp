@@ -75,6 +75,7 @@ export type TenantBusinessAccessResponse = {
   permissions: string[];
   businessLogo: string | null;
   phone: string | null;
+  customerSupportNumber: string | null;
   address: string | null;
 };
 
@@ -406,9 +407,10 @@ export class TenantAuthService {
         roleId: ub.roleId,
         userCode,
       }),
-      phone: ub.business?.phone,
-      address: ub.business?.address,
-      businessLogo: ub.business?.logo,
+      phone: ub.business?.phone ?? null,
+      customerSupportNumber: ub.business?.customerSupportNumber ?? null,
+      address: ub.business?.address ?? null,
+      businessLogo: ub.business?.logo ?? null,
       token_type: BUSINESS_ACCESS_TOKEN,
       isSuperAdmin,
       roleId: ub.roleId,
