@@ -106,6 +106,7 @@ export class WarehouseSlipPdfService {
       name: business.name,
       phone: business.phone,
       mobile: business.phone,
+      supportPhone: business.customerSupportNumber,
       address: business.address,
       logo: logoDataUri,
     };

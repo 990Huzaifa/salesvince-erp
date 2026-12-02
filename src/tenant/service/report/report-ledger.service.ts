@@ -81,6 +81,7 @@ export class ReportLedgerService {
       address: business.address,
       phone: business.phone,
       mobile: business.phone,
+      supportPhone: business.customerSupportNumber,
       currency: business.currency,
       logo: logoDataUri,
     };

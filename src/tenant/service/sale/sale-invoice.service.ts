@@ -814,6 +814,7 @@ export class SaleInvoiceService {
       address: business.address,
       mobile: business.phone,
       phone: business.phone,
+      supportPhone: business.customerSupportNumber,
       currency: business.currency,
       logo: logoDataUri,
     };

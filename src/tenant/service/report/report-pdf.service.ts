@@ -334,7 +334,14 @@ export class ReportPdfService {
     const document: ReportPdfDocument = {
       ...input,
       logoDataUri,
-      business: { name: business.name, legalName: business.legalName, address: business.address, phone: business.phone, currency: business.currency },
+      business: {
+        name: business.name,
+        legalName: business.legalName,
+        address: business.address,
+        phone: business.phone,
+        supportPhone: business.customerSupportNumber,
+        currency: business.currency,
+      },
       preparedBy: actor?.name || 'Admin',
     };
     const rows = document.sections.flatMap((section) => section.rows);
