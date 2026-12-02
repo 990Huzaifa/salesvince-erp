@@ -24,7 +24,10 @@ import {
 import { MasterTenantDataService } from './master-tenant-data.service';
 import { PrintThemeService } from './print-theme.service';
 import { buildClassicDocumentPdfHtml } from './classic-document-template';
-import { getDocumentLayoutNamespace } from 'src/common/pdf/document-template-layout';
+import {
+  getDocumentLayoutNamespace,
+  removeLegacyDocumentRowBreaks,
+} from 'src/common/pdf/document-template-layout';
 import { prepareDocumentTemplateData, readDocumentTemplateValue } from './document-template-values';
 
 @Injectable()
@@ -96,7 +99,7 @@ export class DocumentTemplateRendererService {
       );
     }
 
-    let content = String(item.content ?? '').trim();
+    let content = removeLegacyDocumentRowBreaks(item.content?.trim() ?? null);
     if (!content) {
       throw new NotFoundException(`The ${documentType} sub-template content is empty`);
     }

@@ -247,7 +247,6 @@ const referenceStyles = `
     .sheet.reference-layout{padding-bottom:25px;box-decoration-break:clone}
     .sheet.reference-layout .footer{position:fixed;right:0;bottom:0;display:block;max-width:75%;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .sheet.reference-layout .footer:not(:has(.value:not(:empty))){display:none}
-    .line-items-layout .records>tbody:first-of-type>tr:nth-child(12n+13){page-break-before:always;break-before:page}
   }
 `;
 
