@@ -468,15 +468,16 @@ export class PayrollRunService {
     return { periodYear, periodMonth, results };
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
-  // @Cron('0 0 1 * *')
+  /** 1st of every month at 00:00 — generates previous month's payslips. */
+  @Cron('0 0 1 * *')
   async generateMonthlyPayslips() {
-    if (process.env.PAYROLL_AUTO_CRON_ENABLED !== 'true') {
+    if (process.env.PAYROLL_AUTO_CRON_ENABLED === 'false') {
       return;
     }
     await this.processMonthlyAutoGeneration('monthly-cron');
   }
 
+  /** Opt-in test cron (every minute). Set PAYROLL_TEST_CRON_ENABLED=true only for debugging. */
   @Cron(CronExpression.EVERY_MINUTE)
   async testPayrollCronJob() {
     if (process.env.PAYROLL_TEST_CRON_ENABLED !== 'true') {
