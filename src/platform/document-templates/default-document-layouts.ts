@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { toString as renderQrSvg } from 'qrcode';
 import { DOCUMENT_LAYOUT_MARKER } from 'src/common/pdf/document-template-layout';
 import { DocumentTemplateDocumentType as Type } from 'src/master-db/entities/document-template-item.entity';
+import { getDocumentLayoutFontCss } from './document-layout-fonts';
 
 export const DEFAULT_DOCUMENT_VERIFICATION_URL = 'https://google.com/';
 
@@ -154,42 +155,109 @@ function pageStyles(paper: Paper) {
   `;
 }
 
-const transactionStyles = `
-  .sheet.transaction-layout{
-    --transaction-accent:color-mix(in srgb,var(--accent) 42%,#151922);
+const referenceFontFallback = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@700&amp;display=swap">';
+
+const referenceStyles = `
+  .sheet.reference-layout{
+    --ink:#232325;--muted:#5a5c61;--rule:#d5dae1;
+    --heading-font:'Space Grotesk',Inter,sans-serif;
+    --document-accent:color-mix(in srgb,var(--accent) 42%,#151922);
     --panel:color-mix(in srgb,var(--accent) 8%,#fff);
-    font:10pt/1.24 Arial,Helvetica,sans-serif;
-    font-variant-numeric:tabular-nums;
+    color:var(--ink);font:400 13px/18px Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;font-synthesis:none;
   }
-  @supports(color:oklch(from #fff min(l,.50) c h)){
-    .sheet.transaction-layout{--transaction-accent:oklch(from var(--accent) min(l,.50) c h)}
+  @supports(color:oklch(from #fff min(l,.511) c h)){
+    .sheet.reference-layout{--document-accent:oklch(from var(--accent) min(l,.511) c h)}
   }
-  .sheet.transaction-layout h1{font-size:24pt}
-  .sheet.transaction-layout h2{font-size:9.5pt;letter-spacing:.55pt}
-  .sheet.transaction-layout .brand-text{font-size:9.25pt}
-  .sheet.transaction-layout .brand-text strong{font-size:16pt}
-  .sheet.transaction-layout .brand-logo img{max-height:38pt!important}
-  .sheet.transaction-layout .header{border-bottom-color:var(--transaction-accent)}
-  .sheet.transaction-layout .brand .brand-logo,
-  .sheet.transaction-layout .heading .document-number,
-  .sheet.transaction-layout .total:not(.filled) strong{color:var(--transaction-accent)}
-  .sheet.transaction-layout .document-number{font-size:11.25pt}
-  .sheet.transaction-layout .cards{margin:9pt 0 11pt}
-  .sheet.transaction-layout .party strong{font-size:13pt}
-  .sheet.transaction-layout .field dt{font-size:9.25pt}
-  .sheet.transaction-layout .records th{font-size:9.5pt}
-  .sheet.transaction-layout .records :is(th,td):first-child{white-space:nowrap}
-  .sheet.transaction-layout .records tbody td:first-child{color:var(--muted)}
-  .sheet.transaction-layout .total:not(.filled) strong{font-size:16pt}
-  .sheet.transaction-layout section.balance[aria-label]{background:var(--transaction-accent)}
-  .sheet.transaction-layout section.balance[aria-label],
-  .sheet.transaction-layout section.balance[aria-label] h2{color:#fff}
+  .reference-layout .header{align-items:flex-end;min-height:0;padding-bottom:10px;border-bottom:2px solid var(--document-accent)}
+  .reference-layout .brand{gap:12px}
+  .reference-layout .brand .brand-logo{width:69px;height:46px;min-height:0;display:flex;align-items:center;justify-content:center;color:var(--document-accent)}
+  .reference-layout .brand-logo img{width:100%!important;height:100%!important;max-height:100%!important;object-fit:contain}
+  .reference-layout .brand-text{font-size:12px;line-height:16px}
+  .reference-layout .brand-text strong{font:700 21px/24px var(--heading-font);letter-spacing:-.01em;margin:0}
+  .reference-layout .brand-text :is(.phone,.support){font-weight:400}
+  .sheet.reference-layout h1{font:700 32px/36px var(--heading-font);letter-spacing:-.02em}
+  .sheet.reference-layout h2{font:600 12px/16px Inter,system-ui,sans-serif;letter-spacing:.08em}
+  .sheet.reference-layout .heading .document-number{font-size:14px;line-height:18px;font-weight:600;letter-spacing:0;margin-top:2px;color:var(--document-accent)}
+  .sheet.reference-layout :is(.cards,.summary){grid-template-columns:minmax(0,1fr) minmax(0,340px)}
+  .reference-layout .cards{gap:16px;margin:14px 0 0}
+  .reference-layout .card{min-height:0;padding:10px 16px;border-radius:10px}
+  .reference-layout .card h2{margin-bottom:6px}
+  .reference-layout .party strong{font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.01em}
+  .reference-layout .party .address,.reference-layout .contact{margin-top:0}
+  .reference-layout .contact .value{font-weight:600}
+  .reference-layout .card dl{gap:6px 16px}
+  .reference-layout .field dt{font-size:12px;line-height:14px}
+  .reference-layout .field dd{font-weight:600;margin-top:0}
+  .reference-layout .records{margin:14px 0 0;font-size:12.5px;line-height:16px}
+  .reference-layout .records th{font-size:12px;line-height:16px;font-weight:600;padding:5px 0;border-bottom:2px solid var(--ink)}
+  .reference-layout .records td{padding:6px 0;border-bottom:1px solid var(--rule)}
+  .reference-layout .records td:has(.second-line){padding-right:8px}
+  .reference-layout .records th:first-child,.reference-layout .records td:first-child{white-space:nowrap}
+  .reference-layout .records tbody td:first-child,.reference-layout .records tr:has(>td:nth-child(7))>td:nth-child(5){color:var(--muted)}
+  .reference-layout .records :is(strong,.strong){font-weight:600}
+  .reference-layout .second-line{font-size:12px;line-height:16px;font-weight:400;color:var(--muted)}
+  .reference-layout .records:not(:has(.table-totals)) tbody:last-child tr:last-child td{border-bottom:2px solid var(--ink)}
+  .reference-layout .records .table-totals td{font-size:13px;line-height:16px;font-weight:600;border-top:1px solid var(--ink);border-bottom:2px solid var(--ink)}
+  .reference-layout .summary{gap:20px;margin:12px 0 0}
+  .reference-layout .scan-details{gap:20px}
+  .reference-layout .verification{font-size:12px;line-height:16px;font-weight:600;gap:4px}
+  .reference-layout .verification img{width:80px;height:80px;border:1px solid var(--rule);border-radius:6px}
+  .reference-layout .amount-words{padding-top:3px}
+  .reference-layout .amount-words h2{line-height:18px;margin-bottom:6px}
+  .reference-layout .amount-words p{font-size:12.5px;line-height:18px;font-weight:500;text-wrap:balance}
+  .reference-layout .total-line{padding:3px 0;margin:0}
+  .reference-layout .total:not(.filled){align-items:baseline;gap:16px;padding:8px 0 0;margin-top:4px;border-top:2px solid var(--ink)}
+  .sheet.reference-layout .total:not(.filled) strong{font:700 20px/26px var(--heading-font);color:var(--document-accent)}
+  .sheet.reference-layout .total.filled,.sheet.reference-layout section.balance[aria-label]{background:var(--document-accent);border-radius:10px}
+  .sheet.reference-layout .total.filled,.sheet.reference-layout .total.filled h2,.sheet.reference-layout .total.filled strong,
+  .sheet.reference-layout section.balance[aria-label],.sheet.reference-layout section.balance[aria-label] h2{color:#fff}
+  .reference-layout .total.filled{align-items:flex-end;gap:16px;padding:12px 18px}
+  .reference-layout .total.filled h2{padding-bottom:6px}
+  .reference-layout .total.filled strong{font:700 26px/30px var(--heading-font);letter-spacing:-.01em}
+  .reference-layout .balance{gap:20px;margin-top:12px;padding:10px 18px}
+  .reference-layout .balance h2{line-height:14px;margin-bottom:2px}
+  .reference-layout .balance strong,.reference-layout .balance>b{font-size:15px;line-height:24px;font-weight:600;margin:0}
+  .reference-layout .balance div:last-child strong{font:700 22px/24px var(--heading-font);letter-spacing:-.01em}
+  .reference-layout .footer{font:400 13px/18px Inter,system-ui,sans-serif;padding-top:8px}
+  .reference-layout .footer strong{font-weight:600}
+  .sheet.compact.reference-layout h1{font-size:28px;line-height:32px}
+  .compact.reference-layout .brand-text strong{font-size:20px}
+  .compact.reference-layout .brand .brand-logo{width:66px;height:44px}
+  .compact.reference-layout :is(.cards,.records,.summary){margin-top:16px}
+  .compact.reference-layout .records{font-size:13px;line-height:18px}
+  .sheet.compact.reference-layout .records td{padding-top:10px;padding-bottom:10px}
+  .compact.reference-layout .verification img{width:84px;height:84px}
+  .compact.reference-layout .amount-words{padding-top:10px}
+  .compact.reference-layout .amount-words h2{margin-bottom:4px}
+  .compact.reference-layout .amount-words p{font-size:13px}
+  @media screen{
+    .sheet.reference-layout{padding:40px 44px}
+    .sheet.compact.reference-layout{padding-inline:40px}
+  }
+  @media print{
+    @page{
+      margin-bottom:40px;
+      @top-left{content:""}
+      @top-center{content:""}
+      @top-right{content:""}
+      @bottom-left{font:400 13px/18px Inter,system-ui,sans-serif;color:#5a5c61;margin-top:-18px;padding-top:0}
+      @bottom-center{content:""}
+      @bottom-right{content:""}
+    }
+    .sheet.reference-layout{padding-bottom:25px;box-decoration-break:clone}
+    .sheet.reference-layout .footer{position:fixed;right:0;bottom:0;display:block;max-width:75%;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .sheet.reference-layout .footer:not(:has(.value:not(:empty))){display:none}
+  }
 `;
 
-function document(title: string, reference: string, body: string, paper: Paper = 'A4', heading = title, transactionLayout = false) {
+function document(
+  title: string, reference: string, body: string, paper: Paper = 'A4', heading = title,
+  layout?: 'line-items' | 'voucher',
+) {
+  const fonts = layout ? `${referenceFontFallback}<style data-document-fonts>${getDocumentLayoutFontCss()}</style>` : '';
   return `<!doctype html>${DOCUMENT_LAYOUT_MARKER}<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${title}</title><style>${pageStyles(paper)}${transactionLayout ? transactionStyles : ''}</style></head><body>
-    <main class="sheet${paper === 'A5 landscape' ? ' compact' : ''}${transactionLayout ? ' transaction-layout' : ''}">
+  <title>${title}</title>${fonts}<style>${pageStyles(paper)}${layout ? referenceStyles : ''}</style></head><body>
+    <main class="sheet${paper === 'A5 landscape' ? ' compact' : ''}${layout ? ' reference-layout' : ''}${layout === 'line-items' ? ' line-items-layout' : ''}">
       <header class="header"><div class="brand"><div class="brand-logo">{{companyInfo.initials}}</div><div class="brand-text">
         <strong>${bind('companyInfo.name', 'companyInfo.legalName')}</strong><div>{{companyInfo.address}}</div>
         <div><span class="phone">{{companyInfo.mobile}}</span><span class="support">{{companyInfo.supportPhone}}</span></div>
@@ -215,13 +283,13 @@ function transaction(title: string, path: 'invoice' | 'order' | 'purchaseOrder',
       field('Currency', currency.replace('class="currency"', 'class="currency currency-detail"'))),
   );
   const records = table(`${path}.items`, [
-    { label: 'S. No.', value: value('lineNumber'), width: '6%' },
+    { label: 'S. No.', value: value('lineNumber'), width: '40px' },
     { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) },
-    { label: 'Qty', value: `${quantity('quantity', 'qty')} ${value('measurement_unit', 'uom.name', 'uomString')}`, width: '11%', right: true },
-    { label: 'Unit price', value: money('unit_price', purchase ? 'purchaseUnitPrice' : 'saleUnitPrice', 'rate'), width: '11%', right: true },
-    { label: 'Disc. %', value: value('documentPercent.discountPercentage', 'discountPercentage'), width: '8.5%', right: true },
-    { label: 'Discount', value: money('discount_amount', 'discountAmount'), width: '9%', right: true },
-    { label: amountHeading, value: money('total', 'totalAmount', 'total_price'), width: '15%', right: true, strong: true },
+    { label: 'Qty', value: `${quantity('quantity', 'qty')} ${value('measurement_unit', 'uom.name', 'uomString')}`, width: '68px', right: true },
+    { label: 'Unit price', value: money('unit_price', purchase ? 'purchaseUnitPrice' : 'saleUnitPrice', 'rate'), width: '76px', right: true },
+    { label: 'Disc. %', value: value('documentPercent.discountPercentage', 'discountPercentage'), width: '56px', right: true },
+    { label: 'Discount', value: money('discount_amount', 'discountAmount'), width: '64px', right: true },
+    { label: amountHeading, value: money('total', 'totalAmount', 'total_price'), width: '104px', right: true, strong: true },
   ], `<td></td><td>${value('documentTotals.itemCount')}</td><td class="right">${value('documentTotals.quantity')}</td><td></td><td></td>
       <td class="right">${money(...discounts)}</td><td class="right">${money(...amounts)}</td>`);
 
@@ -234,7 +302,7 @@ function transaction(title: string, path: 'invoice' | 'order' | 'purchaseOrder',
     <div><h2>Previous balance</h2><strong>${money(`${path}.previous_balance`)}</strong></div><b>+</b>
     <div><h2>This bill</h2><strong>${money(`${path}.this_bill`)}</strong></div><b>=</b>
     <div><h2>Current balance</h2><strong>${currency} ${money(`${path}.current_balance`)}</strong></div></section>`;
-  return document(title, reference, fields + records + summary(words(...amounts), totals) + balance, 'A4', title, true);
+  return document(title, reference, fields + records + summary(words(...amounts), totals) + balance, 'A4', title, 'line-items');
 }
 
 function voucher() {
@@ -244,13 +312,13 @@ function voucher() {
       field('Cheque no.', value('chequeNumber')), field('Bank', value('bankName'))),
   );
   const records = table('voucherRows', [
-    { label: 'No.', value: value('lineNumber'), width: '6%' },
+    { label: 'No.', value: value('lineNumber'), width: '40px' },
     { label: 'Particulars', value: value('particulars'), strong: true },
-    { label: 'Reference', value: value('reference'), width: '24%' },
-    { label: amountHeading, value: money('amount'), width: '16%', right: true, strong: true },
+    { label: 'Reference', value: value('reference'), width: '150px' },
+    { label: amountHeading, value: money('amount'), width: '130px', right: true, strong: true },
   ]);
   return document('Voucher', bind('voucherNumber'), fields + records + summary(words('amount'),
-    total(value('voucherAmountLabel'), money('amount'))), 'A5 landscape', value('voucherDocumentLabel'));
+    total(value('voucherAmountLabel'), money('amount'))), 'A5 landscape', value('voucherDocumentLabel'), 'voucher');
 }
 
 function warehouseSlip() {
@@ -258,13 +326,14 @@ function warehouseSlip() {
     details('Slip details', field('Source', value('slip.documentTypeLabel')), field('Date', date('slip.documentDate')),
       field('Warehouse', value('slip.warehouseLabel')), field('Total quantity', quantity('slip.totalQuantity'))));
   const records = table('slip.items', [
+    { label: 'S. No.', value: value('lineNumber'), width: '40px' },
     { label: 'SKU', value: value('skuCode'), width: '17%' },
     { label: 'Description', value: description(['productName'], ['flavour']) },
     { label: 'Unit', value: value('uom'), width: '14%' },
     { label: 'Quantity', value: quantity('quantity'), width: '14%', right: true, strong: true },
   ]);
   return document('Warehouse Slip', bind('slip.documentNumber'), fields + records +
-    summary(value('slip.notes'), total('Total quantity', quantity('slip.totalQuantity'), true, false)));
+    summary(value('slip.notes'), total('Total quantity', quantity('slip.totalQuantity'), true, false)), 'A4', 'Warehouse Slip', 'line-items');
 }
 
 function grn() {

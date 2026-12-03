@@ -7,7 +7,10 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
-import { getDocumentLayoutNamespace } from 'src/common/pdf/document-template-layout';
+import {
+  getDocumentLayoutNamespace,
+  removeLegacyDocumentRowBreaks,
+} from 'src/common/pdf/document-template-layout';
 import { S3Service } from 'src/common/s3/s3.service';
 import { ActivityLogActorType } from 'src/master-db/entities/activity-log.entity';
 import {
@@ -275,7 +278,9 @@ export class DocumentTemplateService {
         name: item.name,
         sourceType: item.sourceType,
         engine: item.engine,
-        content: item.content,
+        content: item.sourceType === DocumentTemplateSourceType.INLINE
+          ? removeLegacyDocumentRowBreaks(item.content)
+          : item.content,
         fileUrl: item.fileUrl,
         fileMimeType: item.fileMimeType,
         pageSettings: item.pageSettings,

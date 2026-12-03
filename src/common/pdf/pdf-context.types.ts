@@ -3,5 +3,6 @@ export type BusinessPdfContext = {
   legalName?: string | null;
   address?: string | null;
   phone?: string | null;
+  supportPhone?: string | null;
   currency: string;
 };

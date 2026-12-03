@@ -102,6 +102,8 @@ export function prepareDocumentTemplateData(data: TemplateData, namespace: strin
     companyInfo: {
       ...company,
       mobile: company?.mobile || company?.phone,
+      supportPhone: company?.supportPhone || company?.customerSupportNumber
+        || company?.customer_support_number,
       currency: paySlip?.currency || company?.currency,
       logo: company?.logo || report?.logoDataUri || data.logoDataUri,
     },

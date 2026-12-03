@@ -47,6 +47,7 @@ type PublicBusiness = {
   logo: string | null;
   currency: string;
   phone: string | null;
+  customerSupportNumber: string | null;
   address: string | null;
 };
 
@@ -675,6 +676,7 @@ export class PublicDocumentViewService {
       address: business.address,
       phone: business.phone,
       mobile: business.phone,
+      supportPhone: business.customerSupportNumber,
       currency: business.currency,
       logo: logoDataUri,
     };
@@ -781,6 +783,7 @@ export class PublicDocumentViewService {
       currency: business.currency,
       phone: business.phone,
       address: business.address,
+      customerSupportNumber: business.customerSupportNumber,
     };
   }
 
