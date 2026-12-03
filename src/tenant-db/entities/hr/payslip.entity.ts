@@ -45,12 +45,15 @@ export class Payslip {
   @JoinColumn({ name: 'employeeId' })
   employee: Employee;
 
-  @Column({ type: 'uuid' })
-  employeeSalaryStructureId: string;
+  @Column({ type: 'uuid', nullable: true })
+  employeeSalaryStructureId: string | null;
 
-  @ManyToOne(() => EmployeeSalaryStructure, { onDelete: 'RESTRICT' })
+  @ManyToOne(() => EmployeeSalaryStructure, {
+    nullable: true,
+    onDelete: 'RESTRICT',
+  })
   @JoinColumn({ name: 'employeeSalaryStructureId' })
-  employeeSalaryStructure: EmployeeSalaryStructure;
+  employeeSalaryStructure: EmployeeSalaryStructure | null;
 
   @Column({ type: 'int' })
   periodYear: number;

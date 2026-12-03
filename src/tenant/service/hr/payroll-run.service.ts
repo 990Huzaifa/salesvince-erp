@@ -13,11 +13,14 @@ import {
   Employee,
   EmployeeSalaryStructure,
   PayPolicy,
+  PayPolicyComponent,
   PayrollRun,
   Payslip,
   PayslipLine,
 } from 'src/tenant-db/entities/hr';
 import {
+  ComponentCalculationTypeEnum,
+  ComponentTypeEnum,
   EmployeeStatusEnum,
   PayrollRunStatusEnum,
   PayslipStatusEnum,
@@ -26,7 +29,11 @@ import {
 import { TenantConnectionManager } from 'src/tenant-db/services/tenant-connection-manager.service';
 import { CreatePayrollRunDto } from '../../dto/hr/payroll-run/create-payroll-run.dto';
 import { ActivityLogService } from '../activity-log.service';
-import { assertBusinessId, computeSalaryTotals } from './hr-common.util';
+import {
+  assertBusinessId,
+  computeSalaryTotals,
+  roundAmount,
+} from './hr-common.util';
 
 function getPeriodBounds(periodYear: number, periodMonth: number) {
   const periodStart = new Date(periodYear, periodMonth - 1, 1);
@@ -37,6 +44,57 @@ function getPeriodBounds(periodYear: number, periodMonth: number) {
 function getPreviousMonth(ref = new Date()) {
   const d = new Date(ref.getFullYear(), ref.getMonth() - 1, 1);
   return { periodYear: d.getFullYear(), periodMonth: d.getMonth() + 1 };
+}
+
+type PayslipLineInput = {
+  salaryComponentId: string;
+  componentType: ComponentTypeEnum;
+  calculationType: ComponentCalculationTypeEnum;
+  value: number;
+  calculatedAmount: number;
+};
+
+function resolveLinesFromPayPolicyComponents(
+  components: PayPolicyComponent[],
+): PayslipLineInput[] {
+  const active = [...components]
+    .filter((c) => c.isActive && !c.deletedAt && c.salaryComponent)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const amountByComponentId = new Map<string, number>();
+  const lines: PayslipLineInput[] = [];
+
+  for (const component of active) {
+    const value = roundAmount(Number(component.value ?? 0));
+    let calculatedAmount = 0;
+
+    switch (component.calculationType) {
+      case ComponentCalculationTypeEnum.PERCENTAGE: {
+        const base = component.basedOnComponentId
+          ? (amountByComponentId.get(component.basedOnComponentId) ?? 0)
+          : 0;
+        calculatedAmount = roundAmount((base * value) / 100);
+        break;
+      }
+      case ComponentCalculationTypeEnum.FIXED:
+      case ComponentCalculationTypeEnum.MANUAL:
+      case ComponentCalculationTypeEnum.FORMULA:
+      default:
+        calculatedAmount = value;
+        break;
+    }
+
+    amountByComponentId.set(component.salaryComponentId, calculatedAmount);
+    lines.push({
+      salaryComponentId: component.salaryComponentId,
+      componentType: component.salaryComponent.componentType,
+      calculationType: component.calculationType,
+      value,
+      calculatedAmount,
+    });
+  }
+
+  return lines;
 }
 
 @Injectable()
@@ -174,6 +232,27 @@ export class PayrollRunService {
     const employees = await employeeQb.getMany();
     const warnings: string[] = [];
     let generatedCount = 0;
+    const payPolicyCache = new Map<string, PayPolicy | null>();
+
+    const loadPayPolicy = async (payPolicyId: string) => {
+      if (payPolicyCache.has(payPolicyId)) {
+        return payPolicyCache.get(payPolicyId) ?? null;
+      }
+      const policy = await tenantDb.getRepository(PayPolicy).findOne({
+        where: {
+          id: payPolicyId,
+          businessId: scopedBusinessId,
+          deletedAt: IsNull(),
+        },
+        relations: {
+          payPolicyComponents: {
+            salaryComponent: true,
+          },
+        },
+      });
+      payPolicyCache.set(payPolicyId, policy);
+      return policy;
+    };
 
     await tenantDb.transaction(async (manager) => {
       const payslipRepo = manager.getRepository(Payslip);
@@ -193,6 +272,11 @@ export class PayrollRunService {
       }
 
       for (const employee of employees) {
+        let activeLines: PayslipLineInput[] = [];
+        let currency = 'PKR';
+        let employeeSalaryStructureId: string | null = null;
+
+        // Optional override: employee-specific salary structure if present.
         const structure = await structureRepo
           .createQueryBuilder('s')
           .leftJoinAndSelect('s.components', 'c', 'c.deletedAt IS NULL')
@@ -210,25 +294,55 @@ export class PayrollRunService {
           .orderBy('s.effectiveFrom', 'DESC')
           .getOne();
 
-        if (!structure?.components?.length) {
-          warnings.push(
-            `${employee.fullName} (${employee.employeeCode}): no active salary structure`,
-          );
-          continue;
+        if (structure?.components?.length) {
+          activeLines = structure.components
+            .filter((c) => c.isActive)
+            .map((line) => ({
+              salaryComponentId: line.salaryComponentId,
+              componentType: line.componentType,
+              calculationType: line.calculationType,
+              value: Number(line.value),
+              calculatedAmount: Number(line.calculatedAmount),
+            }));
+          currency = structure.currency || 'PKR';
+          employeeSalaryStructureId = structure.id;
         }
 
-        const activeLines = structure.components.filter((c) => c.isActive);
+        // Default path: employee's linked pay policy + its components.
         if (!activeLines.length) {
-          warnings.push(
-            `${employee.fullName} (${employee.employeeCode}): salary structure has no active components`,
+          const payPolicyId = run.payPolicyId ?? employee.payPolicyId;
+          if (!payPolicyId) {
+            warnings.push(
+              `${employee.fullName} (${employee.employeeCode}): no pay policy assigned`,
+            );
+            continue;
+          }
+
+          const policy = await loadPayPolicy(payPolicyId);
+          if (!policy) {
+            warnings.push(
+              `${employee.fullName} (${employee.employeeCode}): pay policy not found`,
+            );
+            continue;
+          }
+
+          activeLines = resolveLinesFromPayPolicyComponents(
+            policy.payPolicyComponents ?? [],
           );
-          continue;
+          currency = policy.currency || 'PKR';
+
+          if (!activeLines.length) {
+            warnings.push(
+              `${employee.fullName} (${employee.employeeCode}): pay policy has no active components`,
+            );
+            continue;
+          }
         }
 
         const totals = computeSalaryTotals(
           activeLines.map((line) => ({
             componentType: line.componentType,
-            calculatedAmount: Number(line.calculatedAmount),
+            calculatedAmount: line.calculatedAmount,
           })),
         );
 
@@ -237,7 +351,7 @@ export class PayrollRunService {
             businessId: scopedBusinessId,
             payrollRunId: run.id,
             employeeId: employee.id,
-            employeeSalaryStructureId: structure.id,
+            employeeSalaryStructureId,
             periodYear: run.periodYear,
             periodMonth: run.periodMonth,
             paymentDate: periodEnd,
@@ -246,7 +360,7 @@ export class PayrollRunService {
             totalEarnings: totals.totalEarnings,
             totalDeductions: totals.totalDeductions,
             netSalary: totals.netSalary,
-            currency: structure.currency,
+            currency,
             status: PayslipStatusEnum.DRAFT,
           }),
         );
@@ -259,8 +373,8 @@ export class PayrollRunService {
               salaryComponentId: line.salaryComponentId,
               componentType: line.componentType,
               calculationType: line.calculationType,
-              value: Number(line.value),
-              calculatedAmount: Number(line.calculatedAmount),
+              value: line.value,
+              calculatedAmount: line.calculatedAmount,
             }),
           );
         }
