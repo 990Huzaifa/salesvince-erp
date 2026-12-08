@@ -35,6 +35,9 @@ type ProductSaleHistoryRow = {
   customerId: string;
   customerCode: string;
   customerName: string;
+  warehouseId: string | null;
+  warehouseCode: string | null;
+  warehouseName: string | null;
   quantity: number;
   unit: string | null;
   rate: number;
@@ -153,6 +156,7 @@ export class ReportProductSaleHistoryService {
       .innerJoin('invoice.customer', 'customer')
       .innerJoin('item.product', 'product')
       .leftJoin('item.uom', 'uom')
+      .leftJoin('item.warehouse', 'warehouse')
       .where('invoice.businessId = :businessId', { businessId })
       .andWhere('invoice.deletedAt IS NULL')
       .andWhere('item.deletedAt IS NULL')
@@ -343,6 +347,9 @@ export class ReportProductSaleHistoryService {
       .addSelect('customer.id', 'customerId')
       .addSelect('customer.code', 'customerCode')
       .addSelect('customer.name', 'customerName')
+      .addSelect('item.warehouseId', 'warehouseId')
+      .addSelect('warehouse.code', 'warehouseCode')
+      .addSelect('warehouse.name', 'warehouseName')
       .addSelect('item.quantity', 'quantity')
       .addSelect('uom.name', 'unit')
       .addSelect('item.saleUnitPrice', 'rate')
@@ -365,6 +372,9 @@ export class ReportProductSaleHistoryService {
       customerId: string;
       customerCode: string;
       customerName: string;
+      warehouseId: string | null;
+      warehouseCode: string | null;
+      warehouseName: string | null;
       quantity: string;
       unit: string | null;
       rate: string;
@@ -383,6 +393,9 @@ export class ReportProductSaleHistoryService {
     customerId: string;
     customerCode: string;
     customerName: string;
+    warehouseId: string | null;
+    warehouseCode: string | null;
+    warehouseName: string | null;
     quantity: string;
     unit: string | null;
     rate: string;
@@ -399,6 +412,9 @@ export class ReportProductSaleHistoryService {
       customerId: row.customerId,
       customerCode: row.customerCode,
       customerName: row.customerName,
+      warehouseId: row.warehouseId ?? null,
+      warehouseCode: row.warehouseCode ?? null,
+      warehouseName: row.warehouseName ?? null,
       quantity: roundAmount(Number(row.quantity ?? 0)),
       unit: row.unit ?? null,
       rate: roundAmount(Number(row.rate ?? 0)),
