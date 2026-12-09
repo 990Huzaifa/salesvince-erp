@@ -46,6 +46,10 @@ export const BUSINESS_CHART_OF_ACCOUNT_TYPE_CONFIG: Record<
     parentCode: '2-1-6',
     label: 'Provident Fund Payable',
   },
+  [ChartOfAccountType.COMMITTEE_RECEIVABLE]: {
+    parentCode: '1-1-6',
+    label: 'Committee Receivable',
+  },
   [ChartOfAccountType.COMMETTEE_PAYABLE]: {
     parentCode: '2-1-7',
     label: 'Commettee Payable',

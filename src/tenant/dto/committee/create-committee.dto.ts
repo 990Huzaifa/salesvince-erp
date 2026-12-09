@@ -6,7 +6,6 @@ import {
   IsNumber,
   IsOptional,
   IsString,
-  IsUUID,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -46,8 +45,4 @@ export class CreateCommitteeDto {
   @IsString()
   @MaxLength(2000)
   description?: string;
-
-  @IsUUID()
-  @IsNotEmpty()
-  committeeAccId: string;
 }

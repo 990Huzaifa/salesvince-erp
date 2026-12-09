@@ -19,6 +19,8 @@ export const COA_PARENT_CODES = {
   PROVIDENT_FUND_PAYABLE: '2-1-6',
   SHORT_TERM_LOAN_PAYABLE: '2-1-4',
   LONG_TERM_LOAN_PAYABLE: '2-1-5',
+  /** Non-postable group — each committee gets a postable child account. */
+  COMMITTEE_RECEIVABLE: '1-1-6',
   COMMETTEE_PAYABLE: '2-1-7',
 } as const;
 

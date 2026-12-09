@@ -23,6 +23,7 @@ export enum ChartOfAccountKind {
   PRODUCT_SUB_CATEGORY = 'PRODUCT_SUB_CATEGORY',
   PRODUCT_INVENTORY = 'PRODUCT_INVENTORY',
   SERVICE = 'SERVICE',
+  COMMITTEE = 'COMMITTEE',
 }
 
 @Entity('chart_of_accounts')

@@ -4,17 +4,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Brackets, DataSource, IsNull } from 'typeorm';
+import { Brackets, DataSource } from 'typeorm';
 import { ActivityLogService } from './activity-log.service';
 import { CreateCommitteeDto } from '../dto/committee/create-committee.dto';
 import { UpdateCommitteeDto } from '../dto/committee/update-committee.dto';
 import { UpdateCommitteeStatusDto } from '../dto/committee/update-committee-status.dto';
-import { ChartOfAccount } from 'src/tenant-db/entities/chart-of-account.entity';
 import {
   Committee,
   CommitteeFrequency,
   CommitteeStatus,
 } from 'src/tenant-db/entities/committee.entity';
+import {
+  createChartOfAccountForCommittee,
+  syncCommitteeChartOfAccountName,
+} from 'src/tenant-db/helpers/committee-chart-of-account.helper';
 
 const COMMITTEE_NUMBER_PREFIX = 'COM';
 
@@ -50,26 +53,6 @@ export class CommitteeService {
 
   private roundAmount(value: number): number {
     return Math.round(value * 100) / 100;
-  }
-
-  private async assertAccountForBusiness(
-    tenantDb: DataSource,
-    businessId: string,
-    accountId: string,
-  ): Promise<ChartOfAccount> {
-    const account = await tenantDb.getRepository(ChartOfAccount).findOne({
-      where: { id: accountId, businessId, deletedAt: IsNull() },
-    });
-
-    if (!account) {
-      throw new NotFoundException('committeeAccId account not found');
-    }
-
-    if (!account.isPostable) {
-      throw new BadRequestException('committeeAccId must be a postable account');
-    }
-
-    return account;
   }
 
   private async generateCommitteeNumber(tenantDb: DataSource): Promise<string> {
@@ -231,30 +214,33 @@ export class CommitteeService {
       : null;
     this.validateDateRange(startDate, expectedEndDate);
 
-    await this.assertAccountForBusiness(
-      tenantDb,
-      scopedBusinessId,
-      dto.committeeAccId,
-    );
-
     const committeeNumber = await this.resolveCommitteeNumber(tenantDb);
+    const committeeName = dto.committeeName.trim();
 
-    const created = await tenantDb.getRepository(Committee).save(
-      tenantDb.getRepository(Committee).create({
+    const created = await tenantDb.transaction(async (manager) => {
+      const account = await createChartOfAccountForCommittee(manager, {
         businessId: scopedBusinessId,
+        committeeName,
         committeeNumber,
-        committeeName: dto.committeeName.trim(),
-        committeeAmount: this.roundAmount(Number(dto.committeeAmount)),
-        organizerName: dto.organizerName?.trim() || null,
-        totalMembers: Math.floor(Number(dto.totalMembers)),
-        frequency: dto.frequency ?? CommitteeFrequency.MONTHLY,
-        startDate,
-        expectedEndDate,
-        description: dto.description?.trim() || null,
-        committeeAccId: dto.committeeAccId,
-        status: CommitteeStatus.DRAFT,
-      }),
-    );
+      });
+
+      return manager.getRepository(Committee).save(
+        manager.getRepository(Committee).create({
+          businessId: scopedBusinessId,
+          committeeNumber,
+          committeeName,
+          committeeAmount: this.roundAmount(Number(dto.committeeAmount)),
+          organizerName: dto.organizerName?.trim() || null,
+          totalMembers: Math.floor(Number(dto.totalMembers)),
+          frequency: dto.frequency ?? CommitteeFrequency.MONTHLY,
+          startDate,
+          expectedEndDate,
+          description: dto.description?.trim() || null,
+          committeeAccId: account.id,
+          status: CommitteeStatus.DRAFT,
+        }),
+      );
+    });
 
     const loaded = await this.findCommitteeForBusiness(
       tenantDb,
@@ -270,6 +256,7 @@ export class CommitteeService {
       metadata: {
         committeeId: loaded.id,
         committeeNumber: loaded.committeeNumber,
+        committeeAccId: loaded.committeeAccId,
       },
     });
 
@@ -412,16 +399,16 @@ export class CommitteeService {
       committee.description = dto.description?.trim() || null;
     }
 
-    if (dto.committeeAccId !== undefined) {
-      await this.assertAccountForBusiness(
-        tenantDb,
-        scopedBusinessId,
-        dto.committeeAccId,
-      );
-      committee.committeeAccId = dto.committeeAccId;
-    }
+    const nameChanged = dto.committeeName !== undefined;
 
-    const updated = await tenantDb.getRepository(Committee).save(committee);
+    const updated = await tenantDb.transaction(async (manager) => {
+      const saved = await manager.getRepository(Committee).save(committee);
+      if (nameChanged) {
+        await syncCommitteeChartOfAccountName(manager, saved);
+      }
+      return saved;
+    });
+
     const loaded = await this.findCommitteeForBusiness(
       tenantDb,
       scopedBusinessId,

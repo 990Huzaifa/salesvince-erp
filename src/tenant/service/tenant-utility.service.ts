@@ -490,6 +490,9 @@ export class TenantUtilityService {
       { parentCode: COA_PARENT_CODES.TAX_PAYABLE, label: 'Tax Payable', type: ChartOfAccountType.TAX_PAYABLE },
       { parentCode: COA_PARENT_CODES.SHORT_TERM_LOAN_PAYABLE, label: 'Short-Term Loan Payable', type: ChartOfAccountType.SHORT_TERM_LOAN_PAYABLE },
       { parentCode: COA_PARENT_CODES.LONG_TERM_LOAN_PAYABLE, label: 'Long-Term Loan Payable', type: ChartOfAccountType.LONG_TERM_LOAN_PAYABLE },
+      { parentCode: COA_PARENT_CODES.PROVIDENT_FUND_PAYABLE, label: 'Provident Fund Payable', type: ChartOfAccountType.PROVIDENT_FUND_PAYABLE },
+      { parentCode: COA_PARENT_CODES.COMMITTEE_RECEIVABLE, label: 'Committee Receivable', type: ChartOfAccountType.COMMITTEE_RECEIVABLE },
+      { parentCode: COA_PARENT_CODES.COMMETTEE_PAYABLE, label: 'Commettee Payable', type: ChartOfAccountType.COMMETTEE_PAYABLE },
     ];
     return { result: accountTypes };
   }
