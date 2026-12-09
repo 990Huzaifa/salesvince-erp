@@ -11,7 +11,6 @@ import { User } from './user.entity';
 import { VoucherStatus, PaymentMethod } from './voucher.entity';
 import { ChartOfAccount } from './chart-of-account.entity';
 import { Committee } from './committee.entity';
-import { CommitteeBidding } from './committee-bidding.entity';
 
 @Entity({ name: 'committee_receipt_vouchers' })
 export class CommitteeReceiptVoucher {
@@ -27,13 +26,6 @@ export class CommitteeReceiptVoucher {
   @ManyToOne(() => Committee, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'committeeId' })
   committee: Committee;
-
-  @Column()
-  committeeBiddingId: string;
-
-  @ManyToOne(() => CommitteeBidding, { onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'committeeBiddingId' })
-  committeeBidding: CommitteeBidding;
 
   /** Cash / Bank account. */
   @Column()

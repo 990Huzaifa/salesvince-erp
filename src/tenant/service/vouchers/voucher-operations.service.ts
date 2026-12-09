@@ -19,7 +19,6 @@ import {
   CommitteeStatus,
 } from 'src/tenant-db/entities/committee.entity';
 import { CommitteeInstalment } from 'src/tenant-db/entities/committee-instalment.entity';
-import { CommitteeBidding } from 'src/tenant-db/entities/committee-bidding.entity';
 import { User } from 'src/tenant-db/entities/user.entity';
 import {
   PaymentMethod,
@@ -90,7 +89,6 @@ export class VoucherOperationsService {
     committeeId: string,
     options?: {
       committeeInstalmentId?: string;
-      committeeBiddingId?: string;
     },
   ): Promise<string> {
     const committee = await manager.getRepository(Committee).findOne({
@@ -114,21 +112,6 @@ export class VoucherOperationsService {
       if (!instalment) {
         throw new NotFoundException(
           'Committee instalment not found for this committee',
-        );
-      }
-    }
-
-    if (options?.committeeBiddingId) {
-      const bidding = await manager.getRepository(CommitteeBidding).findOne({
-        where: {
-          id: options.committeeBiddingId,
-          committeeId: committee.id,
-          deletedAt: IsNull(),
-        },
-      });
-      if (!bidding) {
-        throw new NotFoundException(
-          'Committee bidding not found for this committee',
         );
       }
     }
@@ -174,13 +157,6 @@ export class VoucherOperationsService {
         `${alias}.committeeInstalment`,
         'committeeInstalment',
       );
-    }
-
-    if (
-      referenceType === 'COMMITTEE_RECEIPT_VOUCHER' ||
-      referenceType === AccountTransactionReferenceType.COMMITTEE_RECEIPT_VOUCHER
-    ) {
-      qb.innerJoinAndSelect(`${alias}.committeeBidding`, 'committeeBidding');
     }
   }
 
@@ -425,8 +401,6 @@ export class VoucherOperationsService {
       return {
         ...payment,
         committeeId: dto.committeeId ?? voucher.committeeId!,
-        committeeBiddingId:
-          dto.committeeBiddingId ?? voucher.committeeBiddingId!,
         accId: dto.accId ?? voucher.accId!,
       };
     }
@@ -591,16 +565,15 @@ export class VoucherOperationsService {
         receiptDto.accId,
         'Receiving',
       );
-      if (!receiptDto.committeeId || !receiptDto.committeeBiddingId) {
+      if (!receiptDto.committeeId) {
         throw new BadRequestException(
-          'committeeId and committeeBiddingId are required for committee receipts',
+          'committeeId is required for committee receipts',
         );
       }
       const committeeAccId = await this.resolveCommitteeLedgerAccountId(
         manager,
         businessId,
         receiptDto.committeeId,
-        { committeeBiddingId: receiptDto.committeeBiddingId },
       );
       return { partyLedgerAccountId: committeeAccId };
     }
@@ -679,7 +652,6 @@ export class VoucherOperationsService {
     } else if (config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER') {
       const committeeReceiptDto = dto as CommitteeReceiptVoucherPayload;
       repo.committeeId = committeeReceiptDto.committeeId;
-      repo.committeeBiddingId = committeeReceiptDto.committeeBiddingId;
       repo.accId = committeeReceiptDto.accId;
     } else if (config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER') {
       const committeePaymentDto = dto as CommitteePaymentVoucherPayload;
@@ -779,9 +751,6 @@ export class VoucherOperationsService {
       if (dto.committeeId !== undefined) {
         voucher.committeeId = String(dto.committeeId);
       }
-      if (dto.committeeBiddingId !== undefined) {
-        voucher.committeeBiddingId = String(dto.committeeBiddingId);
-      }
       if (dto.accId !== undefined) {
         voucher.accId = String(dto.accId);
       }
@@ -821,7 +790,6 @@ export class VoucherOperationsService {
           voucher.committeeId,
           {
             committeeInstalmentId: voucher.committeeInstalmentId ?? undefined,
-            committeeBiddingId: voucher.committeeBiddingId ?? undefined,
           },
         );
       }
@@ -1179,15 +1147,6 @@ export class VoucherOperationsService {
     ) {
       qb.andWhere(`${alias}.committeeInstalmentId = :committeeInstalmentId`, {
         committeeInstalmentId: options.committeeInstalmentId,
-      });
-    }
-
-    if (
-      config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER' &&
-      options.committeeBiddingId
-    ) {
-      qb.andWhere(`${alias}.committeeBiddingId = :committeeBiddingId`, {
-        committeeBiddingId: options.committeeBiddingId,
       });
     }
 
@@ -1616,7 +1575,6 @@ export class VoucherOperationsService {
             paymentDate: voucher.paymentDate,
             paymentAmount: voucher.paymentAmount,
             committeeId: voucher.committeeId!,
-            committeeBiddingId: voucher.committeeBiddingId!,
             accId: voucher.accId!,
           },
           { excludeVoucherId: voucher.id },

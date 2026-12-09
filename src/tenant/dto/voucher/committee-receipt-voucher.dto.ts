@@ -13,9 +13,6 @@ export class CreateCommitteeReceiptVoucherItemDto extends VoucherPaymentFieldsDt
   committeeId: string;
 
   @IsUUID()
-  committeeBiddingId: string;
-
-  @IsUUID()
   accId: string;
 }
 

@@ -82,7 +82,6 @@ export class CommitteeReceiptVoucherController {
     @Query('search') search?: string,
     @Query('status') status?: VoucherStatus,
     @Query('committeeId') committeeId?: string,
-    @Query('committeeBiddingId') committeeBiddingId?: string,
   ) {
     const user = req.user as TenantRequestUser;
     return this.committeeReceiptVoucherService.list(
@@ -94,7 +93,6 @@ export class CommitteeReceiptVoucherController {
         search,
         status,
         committeeId,
-        committeeBiddingId,
       },
       user.userId,
     );
