@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Brackets, DataSource } from 'typeorm';
+import { Brackets, DataSource, In } from 'typeorm';
 import { ActivityLogService } from './activity-log.service';
 import { CreateCommitteeDto } from '../dto/committee/create-committee.dto';
 import { UpdateCommitteeDto } from '../dto/committee/update-committee.dto';
@@ -14,10 +14,20 @@ import {
   CommitteeFrequency,
   CommitteeStatus,
 } from 'src/tenant-db/entities/committee.entity';
+import { CommitteePaymentVoucher } from 'src/tenant-db/entities/committee-payment-voucher.entity';
+import { CommitteeReceiptVoucher } from 'src/tenant-db/entities/committee-receipt-voucher.entity';
+import {
+  AccountTransactionReferenceType,
+  Transaction,
+} from 'src/tenant-db/entities/transaction.entity';
 import {
   createChartOfAccountForCommittee,
   syncCommitteeChartOfAccountName,
 } from 'src/tenant-db/helpers/committee-chart-of-account.helper';
+import {
+  parseDateRange,
+  paginateItems,
+} from './report/report-query.helper';
 
 const COMMITTEE_NUMBER_PREFIX = 'COM';
 
@@ -466,5 +476,209 @@ export class CommitteeService {
     });
 
     return { data: this.mapCommittee(loaded) };
+  }
+
+  async getLedger(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    options: {
+      committeeId: string;
+      startDate?: string;
+      endDate?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    },
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const committee = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      options.committeeId,
+    );
+
+    const { startDate, endDate } = parseDateRange(
+      options.startDate,
+      options.endDate,
+    );
+
+    const txRepo = tenantDb.getRepository(Transaction);
+    let openingBalance = 0;
+
+    if (startDate) {
+      const priorEntry = await txRepo
+        .createQueryBuilder('t')
+        .where('t.businessId = :businessId', { businessId: scopedBusinessId })
+        .andWhere('t.chartOfAccountId = :chartOfAccountId', {
+          chartOfAccountId: committee.committeeAccId,
+        })
+        .andWhere('t.transactionDate < :startDate', { startDate })
+        .orderBy('t.transactionDate', 'DESC')
+        .addOrderBy('t.createdAt', 'DESC')
+        .addOrderBy('t.id', 'DESC')
+        .getOne();
+
+      openingBalance = priorEntry
+        ? this.roundAmount(Number(priorEntry.currentBalance))
+        : 0;
+    }
+
+    const qb = txRepo
+      .createQueryBuilder('t')
+      .where('t.businessId = :businessId', { businessId: scopedBusinessId })
+      .andWhere('t.chartOfAccountId = :chartOfAccountId', {
+        chartOfAccountId: committee.committeeAccId,
+      });
+
+    if (startDate) {
+      qb.andWhere('t.transactionDate >= :startDate', { startDate });
+    }
+    if (endDate) {
+      qb.andWhere('t.transactionDate <= :endDate', { endDate });
+    }
+
+    const search = options.search?.trim();
+    if (search) {
+      qb.andWhere('t.description ILIKE :search', {
+        search: `%${search}%`,
+      });
+    }
+
+    const transactions = await qb
+      .orderBy('t.transactionDate', 'ASC')
+      .addOrderBy('t.createdAt', 'ASC')
+      .addOrderBy('t.id', 'ASC')
+      .getMany();
+
+    const voucherNumberByRef = await this.resolveCommitteeVoucherNumbers(
+      tenantDb,
+      transactions,
+    );
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    const entries = transactions.map((tx) => {
+      const debit = this.roundAmount(Number(tx.debitAmount ?? 0));
+      const credit = this.roundAmount(Number(tx.creditAmount ?? 0));
+      totalDebit = this.roundAmount(totalDebit + debit);
+      totalCredit = this.roundAmount(totalCredit + credit);
+
+      const voucherNumber =
+        (tx.referenceId && voucherNumberByRef.get(tx.referenceId)) ||
+        null;
+
+      return {
+        id: tx.id,
+        date: tx.transactionDate,
+        voucherNumber,
+        narration: tx.description,
+        debitAmount: debit > 0 ? debit : null,
+        creditAmount: credit > 0 ? credit : null,
+        balance: this.roundAmount(Number(tx.currentBalance)),
+        referenceType: tx.referenceType,
+        referenceId: tx.referenceId,
+        chartOfAccountId: tx.chartOfAccountId,
+        createdAt: tx.createdAt,
+        updatedAt: tx.updatedAt,
+      };
+    });
+
+    const closingBalance = entries.length
+      ? entries[entries.length - 1].balance
+      : openingBalance;
+
+    const { items: pagedEntries, meta } = paginateItems(
+      entries,
+      options.page,
+      options.limit,
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_LEDGER_VIEWED',
+      description: `Committee ledger viewed for ${committee.committeeNumber}`,
+      metadata: {
+        committeeId: committee.id,
+        committeeNumber: committee.committeeNumber,
+        chartOfAccountId: committee.committeeAccId,
+        startDate: options.startDate ?? null,
+        endDate: options.endDate ?? null,
+        entryCount: meta.total,
+      },
+    });
+
+    return {
+      committee: this.mapCommittee(committee),
+      account: committee.committeeAcc
+        ? {
+            id: committee.committeeAcc.id,
+            code: committee.committeeAcc.code,
+            name: committee.committeeAcc.name,
+          }
+        : null,
+      period: {
+        startDate: options.startDate ?? null,
+        endDate: options.endDate ?? null,
+      },
+      openingBalance,
+      totalDebit,
+      totalCredit,
+      closingBalance,
+      entries: pagedEntries,
+      meta,
+    };
+  }
+
+  private async resolveCommitteeVoucherNumbers(
+    tenantDb: DataSource,
+    transactions: Transaction[],
+  ): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const paymentIds: string[] = [];
+    const receiptIds: string[] = [];
+
+    for (const tx of transactions) {
+      if (!tx.referenceId) continue;
+      if (
+        tx.referenceType ===
+        AccountTransactionReferenceType.COMMITTEE_PAYMENT_VOUCHER
+      ) {
+        paymentIds.push(tx.referenceId);
+      } else if (
+        tx.referenceType ===
+        AccountTransactionReferenceType.COMMITTEE_RECEIPT_VOUCHER
+      ) {
+        receiptIds.push(tx.referenceId);
+      }
+    }
+
+    if (paymentIds.length) {
+      const payments = await tenantDb
+        .getRepository(CommitteePaymentVoucher)
+        .find({
+          where: { id: In([...new Set(paymentIds)]) },
+          select: ['id', 'voucherNumber'],
+        });
+      for (const row of payments) {
+        map.set(row.id, row.voucherNumber);
+      }
+    }
+
+    if (receiptIds.length) {
+      const receipts = await tenantDb
+        .getRepository(CommitteeReceiptVoucher)
+        .find({
+          where: { id: In([...new Set(receiptIds)]) },
+          select: ['id', 'voucherNumber'],
+        });
+      for (const row of receipts) {
+        map.set(row.id, row.voucherNumber);
+      }
+    }
+
+    return map;
   }
 }

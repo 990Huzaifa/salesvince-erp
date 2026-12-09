@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -25,6 +26,7 @@ import { CommitteeService } from '../service/committee.service';
 import { CreateCommitteeDto } from '../dto/committee/create-committee.dto';
 import { UpdateCommitteeDto } from '../dto/committee/update-committee.dto';
 import { UpdateCommitteeStatusDto } from '../dto/committee/update-committee-status.dto';
+import { CommitteeLedgerQueryDto } from '../dto/committee/committee-ledger.query.dto';
 
 @Controller('tenant/committees')
 @UseGuards(
@@ -56,6 +58,60 @@ export class CommitteeController {
         limit: Number(limit),
         search,
         status,
+      },
+      user.userId,
+    );
+  }
+
+  /**
+   * Committee ledger by query filter (committeeId + date range).
+   * Prefer this when the UI has a committee dropdown + date filters.
+   */
+  @Get('ledger')
+  @RequirePermissions('VIEW_COMMITTEE')
+  getLedgerByQuery(
+    @TenantConnection() tenantDb: DataSource,
+    @Req() req: Request,
+    @Query() query: CommitteeLedgerQueryDto,
+  ) {
+    const user = req.user as TenantRequestUser;
+    if (!query.committeeId) {
+      throw new BadRequestException('committeeId is required');
+    }
+    return this.committeeService.getLedger(
+      tenantDb,
+      user.businessId,
+      {
+        committeeId: query.committeeId,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        search: query.search,
+        page: query.page ?? 1,
+        limit: query.per_page ?? query.limit ?? 20,
+      },
+      user.userId,
+    );
+  }
+
+  @Get(':id/ledger')
+  @RequirePermissions('VIEW_COMMITTEE')
+  getLedgerById(
+    @TenantConnection() tenantDb: DataSource,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+    @Query() query: CommitteeLedgerQueryDto,
+  ) {
+    const user = req.user as TenantRequestUser;
+    return this.committeeService.getLedger(
+      tenantDb,
+      user.businessId,
+      {
+        committeeId: id,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        search: query.search,
+        page: query.page ?? 1,
+        limit: query.per_page ?? query.limit ?? 20,
       },
       user.userId,
     );
