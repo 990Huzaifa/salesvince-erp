@@ -19,6 +19,7 @@ import {
   CommitteeStatus,
 } from 'src/tenant-db/entities/committee.entity';
 import { CommitteeInstalment } from 'src/tenant-db/entities/committee-instalment.entity';
+import { syncCommitteeInstalmentProfits } from 'src/tenant-db/helpers/committee-instalment-profit.helper';
 import { User } from 'src/tenant-db/entities/user.entity';
 import {
   PaymentMethod,
@@ -136,6 +137,34 @@ export class VoucherOperationsService {
       referenceType ===
         AccountTransactionReferenceType.COMMITTEE_RECEIPT_VOUCHER
     );
+  }
+
+  private isCommitteePaymentVoucherRef(
+    referenceType: AccountTransactionReferenceType | string,
+  ): boolean {
+    return (
+      referenceType === 'COMMITTEE_PAYMENT_VOUCHER' ||
+      referenceType === AccountTransactionReferenceType.COMMITTEE_PAYMENT_VOUCHER
+    );
+  }
+
+  /** Remaining instalment amount after payments is profit (not outstanding). */
+  private async syncCommitteePaymentProfit(
+    db: DataSource | EntityManager,
+    config: VoucherConfig<VoucherEntity>,
+    vouchers: Array<{ committeeInstalmentId?: string | null }>,
+    extraInstalmentIds: string[] = [],
+  ): Promise<void> {
+    if (!this.isCommitteePaymentVoucherRef(config.referenceType)) {
+      return;
+    }
+    const ids = [
+      ...extraInstalmentIds,
+      ...vouchers
+        .map((row) => row.committeeInstalmentId)
+        .filter((id): id is string => Boolean(id)),
+    ];
+    await syncCommitteeInstalmentProfits(db, ids);
   }
 
   private applyCommitteeVoucherJoins<T extends VoucherEntity>(
@@ -982,6 +1011,8 @@ export class VoucherOperationsService {
       savedIds,
     );
 
+    await this.syncCommitteePaymentProfit(tenantDb, config, vouchers);
+
     await this.activityLogService.recordActivityLog(tenantDb, {
       actorId: userId,
       businessId,
@@ -1039,6 +1070,7 @@ export class VoucherOperationsService {
         approved,
         partyLedgerAccountId,
       );
+      await this.syncCommitteePaymentProfit(manager, config, [approved]);
       return approved;
     });
   }
@@ -1401,6 +1433,7 @@ export class VoucherOperationsService {
     dto: VoucherUpdatePayload,
     userId: string,
   ) {
+    let previousInstalmentId: string | undefined;
     const updated = await tenantDb.transaction(async (manager) => {
       const voucher = await this.findVoucherOrThrow(
         manager.connection,
@@ -1414,6 +1447,8 @@ export class VoucherOperationsService {
           'Only approved vouchers can be modified with this operation',
         );
       }
+
+      previousInstalmentId = voucher.committeeInstalmentId ?? undefined;
 
       const previousReferenceType = this.resolveJournalReferenceType(
         config,
@@ -1459,6 +1494,13 @@ export class VoucherOperationsService {
 
       return saved;
     });
+
+    await this.syncCommitteePaymentProfit(
+      tenantDb,
+      config,
+      [updated],
+      previousInstalmentId ? [previousInstalmentId] : [],
+    );
 
     await this.activityLogService.recordActivityLog(tenantDb, {
       actorId: userId,
@@ -1606,6 +1648,7 @@ export class VoucherOperationsService {
         saved,
         partyLedgerAccountId,
       );
+      await this.syncCommitteePaymentProfit(manager, config, [saved]);
       return saved;
     });
 
@@ -1670,6 +1713,7 @@ export class VoucherOperationsService {
 
       voucher.status = VoucherStatus.CANCELLED;
       const saved = await this.getRepo(manager, config.entity).save(voucher);
+      await this.syncCommitteePaymentProfit(manager, config, [saved]);
       return { saved, ledgerReversed };
     });
 

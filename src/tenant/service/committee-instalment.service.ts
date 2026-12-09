@@ -14,6 +14,13 @@ import {
   CommitteeStatus,
 } from 'src/tenant-db/entities/committee.entity';
 import { CommitteeInstalment } from 'src/tenant-db/entities/committee-instalment.entity';
+import {
+  computeCommitteeInstalmentProfit,
+  paymentStatusForInstalment,
+  sumPostedCommitteeInstalmentPayments,
+  sumPostedCommitteeInstalmentPaymentsByIds,
+  syncCommitteeInstalmentProfit,
+} from 'src/tenant-db/helpers/committee-instalment-profit.helper';
 
 @Injectable()
 export class CommitteeInstalmentService {
@@ -41,7 +48,14 @@ export class CommitteeInstalmentService {
     return Math.round(value * 100) / 100;
   }
 
-  private mapInstalment(instalment: CommitteeInstalment) {
+  private mapInstalment(
+    instalment: CommitteeInstalment,
+    paidAmount = 0,
+  ) {
+    const instalmentAmount = Number(instalment.instalmentAmount);
+    const paid = this.roundAmount(paidAmount);
+    const profit = computeCommitteeInstalmentProfit(instalmentAmount, paid);
+
     return {
       id: instalment.id,
       committeeId: instalment.committeeId,
@@ -55,7 +69,11 @@ export class CommitteeInstalmentService {
         : undefined,
       instalmentMonth: instalment.instalmentMonth,
       dueDate: instalment.dueDate,
-      instalmentAmount: Number(instalment.instalmentAmount),
+      instalmentAmount,
+      paidAmount: paid,
+      /** Remainder after payments — profit, not outstanding. */
+      profit,
+      paymentStatus: paymentStatusForInstalment(instalmentAmount, paid),
       remarks: instalment.remarks,
       createdAt: instalment.createdAt,
       updatedAt: instalment.updatedAt,
@@ -143,6 +161,7 @@ export class CommitteeInstalmentService {
       );
     }
 
+    const instalmentAmount = this.roundAmount(Number(dto.instalmentAmount));
     const created = await tenantDb.getRepository(CommitteeInstalment).save(
       tenantDb.getRepository(CommitteeInstalment).create({
         committeeId: committee.id,
@@ -150,7 +169,8 @@ export class CommitteeInstalmentService {
         dueDate: dto.dueDate
           ? this.parseDate(dto.dueDate, 'dueDate')
           : null,
-        instalmentAmount: this.roundAmount(Number(dto.instalmentAmount)),
+        instalmentAmount,
+        profit: instalmentAmount,
         remarks: dto.remarks?.trim() || null,
       }),
     );
@@ -167,7 +187,7 @@ export class CommitteeInstalmentService {
       },
     });
 
-    return { data: this.mapInstalment(created) };
+    return { data: this.mapInstalment(created, 0) };
   }
 
   async list(
@@ -217,6 +237,11 @@ export class CommitteeInstalmentService {
       .take(limit)
       .getManyAndCount();
 
+    const paidById = await sumPostedCommitteeInstalmentPaymentsByIds(
+      tenantDb,
+      instalments.map((row) => row.id),
+    );
+
     await this.activityLogService.recordActivityLog(tenantDb, {
       actorId: actorUserId,
       businessId: scopedBusinessId,
@@ -233,7 +258,9 @@ export class CommitteeInstalmentService {
     });
 
     return {
-      data: instalments.map((row) => this.mapInstalment(row)),
+      data: instalments.map((row) =>
+        this.mapInstalment(row, paidById.get(row.id) ?? 0),
+      ),
       meta: { total, page, limit },
     };
   }
@@ -251,6 +278,12 @@ export class CommitteeInstalmentService {
       instalmentId,
     );
 
+    const paidAmount = await sumPostedCommitteeInstalmentPayments(
+      tenantDb,
+      instalment.id,
+    );
+    await syncCommitteeInstalmentProfit(tenantDb, instalment.id);
+
     await this.activityLogService.recordActivityLog(tenantDb, {
       actorId: actorUserId,
       businessId: scopedBusinessId,
@@ -262,7 +295,7 @@ export class CommitteeInstalmentService {
       },
     });
 
-    return { data: this.mapInstalment(instalment) };
+    return { data: this.mapInstalment(instalment, paidAmount) };
   }
 
   async edit(
@@ -318,9 +351,13 @@ export class CommitteeInstalmentService {
       instalment.remarks = dto.remarks?.trim() || null;
     }
 
-    const updated = await tenantDb
-      .getRepository(CommitteeInstalment)
-      .save(instalment);
+    await tenantDb.getRepository(CommitteeInstalment).save(instalment);
+    const synced = await syncCommitteeInstalmentProfit(tenantDb, instalment.id);
+    const updated = await this.findInstalmentForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      instalment.id,
+    );
 
     await this.activityLogService.recordActivityLog(tenantDb, {
       actorId: actorUserId,
@@ -333,7 +370,7 @@ export class CommitteeInstalmentService {
       },
     });
 
-    return { data: this.mapInstalment(updated) };
+    return { data: this.mapInstalment(updated, synced.paidAmount) };
   }
 
   async remove(

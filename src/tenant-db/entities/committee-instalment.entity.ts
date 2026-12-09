@@ -37,6 +37,14 @@ export class CommitteeInstalment {
   @Column({ type: 'decimal', precision: 20, scale: 2 })
   instalmentAmount: number;
 
+  /**
+   * Unpaid remainder vs instalment amount after posted payments.
+   * In committee flow this is profit (not outstanding receivable).
+   * profit = max(0, instalmentAmount − Σ paid CPV)
+   */
+  @Column({ type: 'decimal', precision: 20, scale: 2, default: 0 })
+  profit: number;
+
   @Column({ type: 'text', nullable: true })
   remarks: string | null;
 

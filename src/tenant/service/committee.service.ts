@@ -112,6 +112,7 @@ export class CommitteeService {
         instalmentMonth: instalmentDate,
         dueDate: instalmentDate,
         instalmentAmount,
+        profit: instalmentAmount,
         remarks: null,
       };
     });
@@ -364,6 +365,9 @@ export class CommitteeService {
             instalmentMonth: instalment.instalmentMonth,
             dueDate: instalment.dueDate,
             instalmentAmount: Number(instalment.instalmentAmount),
+            paidAmount: 0,
+            profit: Number(instalment.profit ?? instalment.instalmentAmount),
+            paymentStatus: 'UNPAID' as const,
             remarks: instalment.remarks,
             createdAt: instalment.createdAt,
             updatedAt: instalment.updatedAt,
