@@ -43,7 +43,7 @@ export class CommitteeInstalmentController {
   list(
     @TenantConnection() tenantDb: DataSource,
     @Req() req: Request,
-    @Query('committeeId', ParseUUIDPipe) committeeId: string,
+    @Query('committeeId') committeeId?: string,
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 20,
   ) {

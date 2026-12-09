@@ -45,6 +45,14 @@ export class CommitteeInstalmentService {
     return {
       id: instalment.id,
       committeeId: instalment.committeeId,
+      committee: instalment.committee
+        ? {
+            id: instalment.committee.id,
+            committeeNumber: instalment.committee.committeeNumber,
+            committeeName: instalment.committee.committeeName,
+            status: instalment.committee.status,
+          }
+        : undefined,
       instalmentMonth: instalment.instalmentMonth,
       dueDate: instalment.dueDate,
       instalmentAmount: Number(instalment.instalmentAmount),
@@ -166,31 +174,45 @@ export class CommitteeInstalmentService {
     tenantDb: DataSource,
     businessId: string | undefined,
     options: {
-      committeeId: string;
+      committeeId?: string;
       page: number;
       limit: number;
     },
     actorUserId: string,
   ) {
     const scopedBusinessId = this.assertBusinessId(businessId);
-    const committee = await this.committeeService.findCommitteeForBusiness(
-      tenantDb,
-      scopedBusinessId,
-      options.committeeId,
-    );
+
+    if (options.committeeId) {
+      await this.committeeService.findCommitteeForBusiness(
+        tenantDb,
+        scopedBusinessId,
+        options.committeeId,
+      );
+    }
 
     const page = Math.max(1, options.page || 1);
     const limit = Math.max(1, options.limit || 20);
     const skip = (page - 1) * limit;
 
-    const [instalments, total] = await tenantDb
+    const qb = tenantDb
       .getRepository(CommitteeInstalment)
       .createQueryBuilder('instalment')
-      .where('instalment.committeeId = :committeeId', {
-        committeeId: committee.id,
+      .innerJoinAndSelect('instalment.committee', 'committee')
+      .where('committee.businessId = :businessId', {
+        businessId: scopedBusinessId,
       })
-      .andWhere('instalment.deletedAt IS NULL')
+      .andWhere('committee.deletedAt IS NULL')
+      .andWhere('instalment.deletedAt IS NULL');
+
+    if (options.committeeId) {
+      qb.andWhere('instalment.committeeId = :committeeId', {
+        committeeId: options.committeeId,
+      });
+    }
+
+    const [instalments, total] = await qb
       .orderBy('instalment.instalmentMonth', 'ASC')
+      .addOrderBy('committee.committeeNumber', 'ASC')
       .skip(skip)
       .take(limit)
       .getManyAndCount();
@@ -199,8 +221,15 @@ export class CommitteeInstalmentService {
       actorId: actorUserId,
       businessId: scopedBusinessId,
       action: 'COMMITTEE_INSTALMENT_LISTED',
-      description: `Committee ${committee.committeeNumber} instalments listed`,
-      metadata: { committeeId: committee.id, total, page, limit },
+      description: options.committeeId
+        ? `Committee instalments listed for committee ${options.committeeId}`
+        : 'Committee instalments listed',
+      metadata: {
+        committeeId: options.committeeId ?? null,
+        total,
+        page,
+        limit,
+      },
     });
 
     return {

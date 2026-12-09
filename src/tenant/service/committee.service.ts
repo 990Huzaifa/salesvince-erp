@@ -581,7 +581,7 @@ export class CommitteeService {
     tenantDb: DataSource,
     businessId: string | undefined,
     options: {
-      committeeId: string;
+      committeeId?: string;
       startDate?: string;
       endDate?: string;
       search?: string;
@@ -591,11 +591,28 @@ export class CommitteeService {
     actorUserId: string,
   ) {
     const scopedBusinessId = this.assertBusinessId(businessId);
-    const committee = await this.findCommitteeForBusiness(
-      tenantDb,
-      scopedBusinessId,
-      options.committeeId,
-    );
+
+    let committee: Committee | null = null;
+    let accountIds: string[] = [];
+
+    if (options.committeeId) {
+      committee = await this.findCommitteeForBusiness(
+        tenantDb,
+        scopedBusinessId,
+        options.committeeId,
+      );
+      accountIds = [committee.committeeAccId];
+    } else {
+      const committees = await this.committeeQueryForBusiness(
+        tenantDb,
+        scopedBusinessId,
+      )
+        .select(['committee.id', 'committee.committeeAccId'])
+        .getMany();
+      accountIds = [
+        ...new Set(committees.map((row) => row.committeeAccId).filter(Boolean)),
+      ];
+    }
 
     const { startDate, endDate } = parseDateRange(
       options.startDate,
@@ -605,30 +622,81 @@ export class CommitteeService {
     const txRepo = tenantDb.getRepository(Transaction);
     let openingBalance = 0;
 
-    if (startDate) {
-      const priorEntry = await txRepo
-        .createQueryBuilder('t')
-        .where('t.businessId = :businessId', { businessId: scopedBusinessId })
-        .andWhere('t.chartOfAccountId = :chartOfAccountId', {
-          chartOfAccountId: committee.committeeAccId,
-        })
-        .andWhere('t.transactionDate < :startDate', { startDate })
-        .orderBy('t.transactionDate', 'DESC')
-        .addOrderBy('t.createdAt', 'DESC')
-        .addOrderBy('t.id', 'DESC')
-        .getOne();
+    if (!accountIds.length) {
+      await this.activityLogService.recordActivityLog(tenantDb, {
+        actorId: actorUserId,
+        businessId: scopedBusinessId,
+        action: 'COMMITTEE_LEDGER_VIEWED',
+        description: 'Committee ledger viewed (no committees)',
+        metadata: {
+          committeeId: options.committeeId ?? null,
+          startDate: options.startDate ?? null,
+          endDate: options.endDate ?? null,
+          entryCount: 0,
+        },
+      });
 
-      openingBalance = priorEntry
-        ? this.roundAmount(Number(priorEntry.currentBalance))
-        : 0;
+      return {
+        committee: null,
+        account: null,
+        period: {
+          startDate: options.startDate ?? null,
+          endDate: options.endDate ?? null,
+        },
+        openingBalance: 0,
+        totalDebit: 0,
+        totalCredit: 0,
+        closingBalance: 0,
+        entries: [],
+        meta: { total: 0, page: options.page ?? 1, limit: options.limit ?? 20 },
+      };
+    }
+
+    if (startDate) {
+      if (committee) {
+        const priorEntry = await txRepo
+          .createQueryBuilder('t')
+          .where('t.businessId = :businessId', { businessId: scopedBusinessId })
+          .andWhere('t.chartOfAccountId = :chartOfAccountId', {
+            chartOfAccountId: committee.committeeAccId,
+          })
+          .andWhere('t.transactionDate < :startDate', { startDate })
+          .orderBy('t.transactionDate', 'DESC')
+          .addOrderBy('t.createdAt', 'DESC')
+          .addOrderBy('t.id', 'DESC')
+          .getOne();
+
+        openingBalance = priorEntry
+          ? this.roundAmount(Number(priorEntry.currentBalance))
+          : 0;
+      } else {
+        let sum = 0;
+        for (const chartOfAccountId of accountIds) {
+          const priorEntry = await txRepo
+            .createQueryBuilder('t')
+            .where('t.businessId = :businessId', {
+              businessId: scopedBusinessId,
+            })
+            .andWhere('t.chartOfAccountId = :chartOfAccountId', {
+              chartOfAccountId,
+            })
+            .andWhere('t.transactionDate < :startDate', { startDate })
+            .orderBy('t.transactionDate', 'DESC')
+            .addOrderBy('t.createdAt', 'DESC')
+            .addOrderBy('t.id', 'DESC')
+            .getOne();
+          if (priorEntry) {
+            sum = this.roundAmount(sum + Number(priorEntry.currentBalance));
+          }
+        }
+        openingBalance = sum;
+      }
     }
 
     const qb = txRepo
       .createQueryBuilder('t')
       .where('t.businessId = :businessId', { businessId: scopedBusinessId })
-      .andWhere('t.chartOfAccountId = :chartOfAccountId', {
-        chartOfAccountId: committee.committeeAccId,
-      });
+      .andWhere('t.chartOfAccountId IN (:...accountIds)', { accountIds });
 
     if (startDate) {
       qb.andWhere('t.transactionDate >= :startDate', { startDate });
@@ -665,8 +733,7 @@ export class CommitteeService {
       totalCredit = this.roundAmount(totalCredit + credit);
 
       const voucherNumber =
-        (tx.referenceId && voucherNumberByRef.get(tx.referenceId)) ||
-        null;
+        (tx.referenceId && voucherNumberByRef.get(tx.referenceId)) || null;
 
       return {
         id: tx.id,
@@ -684,9 +751,11 @@ export class CommitteeService {
       };
     });
 
-    const closingBalance = entries.length
-      ? entries[entries.length - 1].balance
-      : openingBalance;
+    const closingBalance = committee
+      ? entries.length
+        ? entries[entries.length - 1].balance
+        : openingBalance
+      : this.roundAmount(openingBalance + totalDebit - totalCredit);
 
     const { items: pagedEntries, meta } = paginateItems(
       entries,
@@ -698,11 +767,14 @@ export class CommitteeService {
       actorId: actorUserId,
       businessId: scopedBusinessId,
       action: 'COMMITTEE_LEDGER_VIEWED',
-      description: `Committee ledger viewed for ${committee.committeeNumber}`,
+      description: committee
+        ? `Committee ledger viewed for ${committee.committeeNumber}`
+        : 'Committee ledger viewed for all committees',
       metadata: {
-        committeeId: committee.id,
-        committeeNumber: committee.committeeNumber,
-        chartOfAccountId: committee.committeeAccId,
+        committeeId: committee?.id ?? null,
+        committeeNumber: committee?.committeeNumber ?? null,
+        chartOfAccountId: committee?.committeeAccId ?? null,
+        accountCount: accountIds.length,
         startDate: options.startDate ?? null,
         endDate: options.endDate ?? null,
         entryCount: meta.total,
@@ -710,14 +782,15 @@ export class CommitteeService {
     });
 
     return {
-      committee: this.mapCommittee(committee),
-      account: committee.committeeAcc
-        ? {
-            id: committee.committeeAcc.id,
-            code: committee.committeeAcc.code,
-            name: committee.committeeAcc.name,
-          }
-        : null,
+      committee: committee ? this.mapCommittee(committee) : null,
+      account:
+        committee?.committeeAcc
+          ? {
+              id: committee.committeeAcc.id,
+              code: committee.committeeAcc.code,
+              name: committee.committeeAcc.name,
+            }
+          : null,
       period: {
         startDate: options.startDate ?? null,
         endDate: options.endDate ?? null,

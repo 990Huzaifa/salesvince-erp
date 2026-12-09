@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -64,8 +63,8 @@ export class CommitteeController {
   }
 
   /**
-   * Committee ledger by query filter (committeeId + date range).
-   * Prefer this when the UI has a committee dropdown + date filters.
+   * Committee ledger by optional committeeId + date range.
+   * Without committeeId: all committee accounts for the business.
    */
   @Get('ledger')
   @RequirePermissions('VIEW_COMMITTEE')
@@ -75,9 +74,6 @@ export class CommitteeController {
     @Query() query: CommitteeLedgerQueryDto,
   ) {
     const user = req.user as TenantRequestUser;
-    if (!query.committeeId) {
-      throw new BadRequestException('committeeId is required');
-    }
     return this.committeeService.getLedger(
       tenantDb,
       user.businessId,
