@@ -42,6 +42,14 @@ export const BUSINESS_CHART_OF_ACCOUNT_TYPE_CONFIG: Record<
     parentCode: '2-1-5',
     label: 'Long-Term Loan Payable',
   },
+  [ChartOfAccountType.PROVIDENT_FUND_PAYABLE]: {
+    parentCode: '2-1-6',
+    label: 'Provident Fund Payable',
+  },
+  [ChartOfAccountType.COMMETTEE_PAYABLE]: {
+    parentCode: '2-1-7',
+    label: 'Commettee Payable',
+  },
 };
 
 export function resolveChartOfAccountTypeFromParent(
