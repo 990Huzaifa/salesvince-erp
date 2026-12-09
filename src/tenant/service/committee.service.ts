@@ -14,6 +14,7 @@ import {
   CommitteeFrequency,
   CommitteeStatus,
 } from 'src/tenant-db/entities/committee.entity';
+import { CommitteeInstalment } from 'src/tenant-db/entities/committee-instalment.entity';
 import { CommitteePaymentVoucher } from 'src/tenant-db/entities/committee-payment-voucher.entity';
 import { CommitteeReceiptVoucher } from 'src/tenant-db/entities/committee-receipt-voucher.entity';
 import {
@@ -63,6 +64,59 @@ export class CommitteeService {
 
   private roundAmount(value: number): number {
     return Math.round(value * 100) / 100;
+  }
+
+  /**
+   * Same calendar day as `base`, shifted by `monthsToAdd`.
+   * Clamps to month-end when the day does not exist (e.g. Jan 31 → Feb 28).
+   */
+  private addMonthsKeepingDay(base: Date, monthsToAdd: number): Date {
+    const year = base.getUTCFullYear();
+    const month = base.getUTCMonth();
+    const day = base.getUTCDate();
+
+    const cursor = new Date(Date.UTC(year, month + monthsToAdd, 1));
+    const lastDayOfMonth = new Date(
+      Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    const clampedDay = Math.min(day, lastDayOfMonth);
+
+    return new Date(
+      Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), clampedDay),
+    );
+  }
+
+  private buildAutoInstalments(
+    committeeId: string,
+    startDate: Date,
+    totalMembers: number,
+    committeeAmount: number,
+  ): Partial<CommitteeInstalment>[] {
+    const months = Math.max(1, Math.floor(totalMembers));
+    const equalAmount = this.roundAmount(committeeAmount / months);
+    let allocated = 0;
+
+    return Array.from({ length: months }, (_, index) => {
+      const instalmentNumber = index + 1;
+      const isLast = instalmentNumber === months;
+      const instalmentAmount = isLast
+        ? this.roundAmount(committeeAmount - allocated)
+        : equalAmount;
+      if (!isLast) {
+        allocated = this.roundAmount(allocated + instalmentAmount);
+      }
+
+      const instalmentDate = this.addMonthsKeepingDay(startDate, index);
+
+      return {
+        committeeId,
+        instalmentNumber,
+        instalmentMonth: instalmentDate,
+        dueDate: instalmentDate,
+        instalmentAmount,
+        remarks: null,
+      };
+    });
   }
 
   private async generateCommitteeNumber(tenantDb: DataSource): Promise<string> {
@@ -227,30 +281,55 @@ export class CommitteeService {
     const committeeNumber = await this.resolveCommitteeNumber(tenantDb);
     const committeeName = dto.committeeName.trim();
 
-    const created = await tenantDb.transaction(async (manager) => {
-      const account = await createChartOfAccountForCommittee(manager, {
-        businessId: scopedBusinessId,
-        committeeName,
-        committeeNumber,
-      });
+    const totalMembers = Math.floor(Number(dto.totalMembers));
+    const committeeAmount = this.roundAmount(Number(dto.committeeAmount));
 
-      return manager.getRepository(Committee).save(
-        manager.getRepository(Committee).create({
+    const { created, instalments } = await tenantDb.transaction(
+      async (manager) => {
+        const account = await createChartOfAccountForCommittee(manager, {
           businessId: scopedBusinessId,
-          committeeNumber,
           committeeName,
-          committeeAmount: this.roundAmount(Number(dto.committeeAmount)),
-          organizerName: dto.organizerName?.trim() || null,
-          totalMembers: Math.floor(Number(dto.totalMembers)),
-          frequency: dto.frequency ?? CommitteeFrequency.MONTHLY,
+          committeeNumber,
+        });
+
+        const createdCommittee = await manager.getRepository(Committee).save(
+          manager.getRepository(Committee).create({
+            businessId: scopedBusinessId,
+            committeeNumber,
+            committeeName,
+            committeeAmount,
+            organizerName: dto.organizerName?.trim() || null,
+            totalMembers,
+            frequency: dto.frequency ?? CommitteeFrequency.MONTHLY,
+            startDate,
+            expectedEndDate,
+            description: dto.description?.trim() || null,
+            committeeAccId: account.id,
+            status: CommitteeStatus.DRAFT,
+          }),
+        );
+
+        const instalmentRows = this.buildAutoInstalments(
+          createdCommittee.id,
           startDate,
-          expectedEndDate,
-          description: dto.description?.trim() || null,
-          committeeAccId: account.id,
-          status: CommitteeStatus.DRAFT,
-        }),
-      );
-    });
+          totalMembers,
+          committeeAmount,
+        );
+
+        const createdInstalments = await manager
+          .getRepository(CommitteeInstalment)
+          .save(
+            instalmentRows.map((row) =>
+              manager.getRepository(CommitteeInstalment).create(row),
+            ),
+          );
+
+        return {
+          created: createdCommittee,
+          instalments: createdInstalments,
+        };
+      },
+    );
 
     const loaded = await this.findCommitteeForBusiness(
       tenantDb,
@@ -262,15 +341,34 @@ export class CommitteeService {
       actorId: actorUserId,
       businessId: scopedBusinessId,
       action: 'COMMITTEE_CREATED',
-      description: `Committee ${loaded.committeeNumber} created`,
+      description: `Committee ${loaded.committeeNumber} created with ${instalments.length} instalments`,
       metadata: {
         committeeId: loaded.id,
         committeeNumber: loaded.committeeNumber,
         committeeAccId: loaded.committeeAccId,
+        instalmentCount: instalments.length,
       },
     });
 
-    return { data: this.mapCommittee(loaded) };
+    return {
+      data: {
+        ...this.mapCommittee(loaded),
+        instalments: instalments
+          .slice()
+          .sort((a, b) => a.instalmentNumber - b.instalmentNumber)
+          .map((instalment) => ({
+            id: instalment.id,
+            committeeId: instalment.committeeId,
+            instalmentNumber: instalment.instalmentNumber,
+            instalmentMonth: instalment.instalmentMonth,
+            dueDate: instalment.dueDate,
+            instalmentAmount: Number(instalment.instalmentAmount),
+            remarks: instalment.remarks,
+            createdAt: instalment.createdAt,
+            updatedAt: instalment.updatedAt,
+          })),
+      },
+    };
   }
 
   async list(
