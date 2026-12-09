@@ -7,6 +7,8 @@ import { ExpenseVoucher } from 'src/tenant-db/entities/expense-voucher.entity';
 import { ContraVoucher } from 'src/tenant-db/entities/contra-voucher.entity';
 import { LoanReceiptVoucher } from 'src/tenant-db/entities/loan-receipt-voucher.entity';
 import { LoanPaymentVoucher } from 'src/tenant-db/entities/loan-payment-voucher.entity';
+import { CommitteeReceiptVoucher } from 'src/tenant-db/entities/committee-receipt-voucher.entity';
+import { CommitteePaymentVoucher } from 'src/tenant-db/entities/committee-payment-voucher.entity';
 import { VoucherConfig } from './voucher.types';
 
 const amountLines = (
@@ -193,3 +195,37 @@ export const LOAN_PAYMENT_VOUCHER_CONFIG: VoucherConfig<LoanPaymentVoucher> = {
     },
   ],
 };
+
+export const COMMITTEE_RECEIPT_VOUCHER_CONFIG: VoucherConfig<CommitteeReceiptVoucher> =
+  {
+    entity: CommitteeReceiptVoucher,
+    referenceType: AccountTransactionReferenceType.COMMITTEE_RECEIPT_VOUCHER,
+    activityKey: 'COMMITTEE_RECEIPT_VOUCHER',
+    permissionKey: 'COMMITTEE_RECEIPT_VOUCHER',
+    numberPrefix: 'CRV',
+    hasParty: false,
+    buildJournalLines: (voucher, committeeLedgerAccountId) =>
+      amountLines(
+        voucher.accId,
+        committeeLedgerAccountId!,
+        Number(voucher.paymentAmount),
+        `Committee receipt - ${voucher.voucherNumber}`,
+      ),
+  };
+
+export const COMMITTEE_PAYMENT_VOUCHER_CONFIG: VoucherConfig<CommitteePaymentVoucher> =
+  {
+    entity: CommitteePaymentVoucher,
+    referenceType: AccountTransactionReferenceType.COMMITTEE_PAYMENT_VOUCHER,
+    activityKey: 'COMMITTEE_PAYMENT_VOUCHER',
+    permissionKey: 'COMMITTEE_PAYMENT_VOUCHER',
+    numberPrefix: 'CPV',
+    hasParty: false,
+    buildJournalLines: (voucher, committeeLedgerAccountId) =>
+      amountLines(
+        committeeLedgerAccountId!,
+        voucher.accId,
+        Number(voucher.paymentAmount),
+        `Committee instalment payment - ${voucher.voucherNumber}`,
+      ),
+  };

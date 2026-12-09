@@ -50,12 +50,26 @@ export type LoanPaymentVoucherPayload = VoucherPaymentPayload & {
   penaltyAmount: number;
 };
 
+export type CommitteeReceiptVoucherPayload = VoucherPaymentPayload & {
+  committeeId: string;
+  committeeBiddingId: string;
+  accId: string;
+};
+
+export type CommitteePaymentVoucherPayload = VoucherPaymentPayload & {
+  committeeId: string;
+  committeeInstalmentId: string;
+  accId: string;
+};
+
 export type VoucherCreatePayload =
   | PartyVoucherPayload
   | ExpenseVoucherPayload
   | ContraVoucherPayload
   | LoanReceiptVoucherPayload
-  | LoanPaymentVoucherPayload;
+  | LoanPaymentVoucherPayload
+  | CommitteeReceiptVoucherPayload
+  | CommitteePaymentVoucherPayload;
 
 /** API / service input before voucher number is assigned. */
 export type VoucherCreateInput = Omit<VoucherCreatePayload, 'voucherNumber'>;
@@ -86,13 +100,29 @@ export type LoanPaymentVoucherImportInput = Omit<
   voucherNumber: string;
 };
 
+export type CommitteeReceiptVoucherImportInput = Omit<
+  CommitteeReceiptVoucherPayload,
+  'voucherNumber'
+> & {
+  voucherNumber: string;
+};
+
+export type CommitteePaymentVoucherImportInput = Omit<
+  CommitteePaymentVoucherPayload,
+  'voucherNumber'
+> & {
+  voucherNumber: string;
+};
+
 /** Import input with an explicit voucher number from file. */
 export type VoucherImportInput =
   | PartyVoucherImportInput
   | ExpenseVoucherImportInput
   | ContraVoucherImportInput
   | LoanReceiptVoucherImportInput
-  | LoanPaymentVoucherImportInput;
+  | LoanPaymentVoucherImportInput
+  | CommitteeReceiptVoucherImportInput
+  | CommitteePaymentVoucherImportInput;
 
 /** Partial update — all variant-specific fields optional in one flat shape. */
 export type VoucherUpdatePayload = Partial<VoucherPaymentPayload> & {
@@ -104,6 +134,9 @@ export type VoucherUpdatePayload = Partial<VoucherPaymentPayload> & {
   fromAccId?: string;
   toAccId?: string;
   loanId?: string;
+  committeeId?: string;
+  committeeInstalmentId?: string;
+  committeeBiddingId?: string;
   principalAmount?: number;
   interestAmount?: number;
   feeAmount?: number;
@@ -129,6 +162,9 @@ export type VoucherEntity = ObjectLiteral & {
   toAccId?: string;
   invoiceId?: string | null;
   loanId?: string;
+  committeeId?: string;
+  committeeInstalmentId?: string;
+  committeeBiddingId?: string;
   principalAmount?: number;
   interestAmount?: number;
   feeAmount?: number;
@@ -145,6 +181,10 @@ export type VoucherListOptions = {
   endDate?: string;
   /** Sale vouchers only. */
   isPrebooking?: boolean;
+  /** Committee payment/receipt vouchers. */
+  committeeId?: string;
+  committeeInstalmentId?: string;
+  committeeBiddingId?: string;
 };
 
 export type VoucherConfig<T extends VoucherEntity> = {

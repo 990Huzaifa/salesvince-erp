@@ -9,6 +9,8 @@ import {
   EXPENSE_VOUCHER_CONFIG,
   LOAN_PAYMENT_VOUCHER_CONFIG,
   LOAN_RECEIPT_VOUCHER_CONFIG,
+  COMMITTEE_PAYMENT_VOUCHER_CONFIG,
+  COMMITTEE_RECEIPT_VOUCHER_CONFIG,
   PURCHASE_RETURN_VOUCHER_CONFIG,
   PURCHASE_VOUCHER_CONFIG,
   SALE_RETURN_VOUCHER_CONFIG,
@@ -171,6 +173,36 @@ export class LedgerWireService {
       tenantDb,
       businessId,
       LOAN_PAYMENT_VOUCHER_CONFIG,
+      this.normalizeCode(code),
+      userId,
+    );
+  }
+
+  getCommitteeReceiptVoucherByCode(
+    tenantDb: DataSource,
+    businessId: string,
+    code: string,
+    userId: string,
+  ) {
+    return this.voucherOps.getByNumber(
+      tenantDb,
+      businessId,
+      COMMITTEE_RECEIPT_VOUCHER_CONFIG,
+      this.normalizeCode(code),
+      userId,
+    );
+  }
+
+  getCommitteePaymentVoucherByCode(
+    tenantDb: DataSource,
+    businessId: string,
+    code: string,
+    userId: string,
+  ) {
+    return this.voucherOps.getByNumber(
+      tenantDb,
+      businessId,
+      COMMITTEE_PAYMENT_VOUCHER_CONFIG,
       this.normalizeCode(code),
       userId,
     );

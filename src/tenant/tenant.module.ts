@@ -19,6 +19,8 @@ import { ExpenseVoucherController } from './controller/vouchers/expense-voucher.
 import { ContraVoucherController } from './controller/vouchers/contra-voucher.controller';
 import { LoanReceiptVoucherController } from './controller/vouchers/loan-receipt-voucher.controller';
 import { LoanPaymentVoucherController } from './controller/vouchers/loan-payment-voucher.controller';
+import { CommitteeReceiptVoucherController } from './controller/vouchers/committee-receipt-voucher.controller';
+import { CommitteePaymentVoucherController } from './controller/vouchers/committee-payment-voucher.controller';
 import { UserService } from './service/user.service';
 import { TenantBusinessService } from './service/tenant-business.service';
 import { TenantRoleService } from './service/tenant-role.service';
@@ -34,6 +36,8 @@ import { ExpenseVoucherService } from './service/vouchers/expense-voucher.servic
 import { ContraVoucherService } from './service/vouchers/contra-voucher.service';
 import { LoanReceiptVoucherService } from './service/vouchers/loan-receipt-voucher.service';
 import { LoanPaymentVoucherService } from './service/vouchers/loan-payment-voucher.service';
+import { CommitteeReceiptVoucherService } from './service/vouchers/committee-receipt-voucher.service';
+import { CommitteePaymentVoucherService } from './service/vouchers/committee-payment-voucher.service';
 import { ActivityLogService } from './service/activity-log.service';
 import { ActivityLogController } from './controller/activity-log.controller';
 import { TenantPermissionGuard } from 'src/auth/tenant-permission.guard';
@@ -145,6 +149,12 @@ import { SqlAgentController } from './controller/sql-agent.controller';
 import { SqlAgentChatService } from './service/sql-agent-chat.service';
 import { LoanController } from './controller/loan.controller';
 import { LoanService } from './service/loan.service';
+import { CommitteeController } from './controller/committee.controller';
+import { CommitteeInstalmentController } from './controller/committee-instalment.controller';
+import { CommitteeBiddingController } from './controller/committee-bidding.controller';
+import { CommitteeService } from './service/committee.service';
+import { CommitteeInstalmentService } from './service/committee-instalment.service';
+import { CommitteeBiddingService } from './service/committee-bidding.service';
 import { InventoryController } from './controller/inventory.controller';
 import { StockTransferController } from './controller/stock-transfer.controller';
 import { OpeningStockController } from './controller/opening-stock.controller';
@@ -252,6 +262,8 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     ContraVoucherController,
     LoanReceiptVoucherController,
     LoanPaymentVoucherController,
+    CommitteeReceiptVoucherController,
+    CommitteePaymentVoucherController,
     UomController,
     ProductBrandController,
     ServiceController,
@@ -287,6 +299,9 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     DashboardController,
     SqlAgentController,
     LoanController,
+    CommitteeController,
+    CommitteeInstalmentController,
+    CommitteeBiddingController,
     InventoryController,
     StockTransferController,
     OpeningStockController,
@@ -333,6 +348,8 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     ContraVoucherService,
     LoanReceiptVoucherService,
     LoanPaymentVoucherService,
+    CommitteeReceiptVoucherService,
+    CommitteePaymentVoucherService,
     ActivityLogService,
     TenantPermissionGuard,
     PusherService,
@@ -397,6 +414,9 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     ListAnalyticsService,
     SqlAgentChatService,
     LoanService,
+    CommitteeService,
+    CommitteeInstalmentService,
+    CommitteeBiddingService,
     InventoryBalanceService,
     InventoryBatchService,
     InventoryMovementService,

@@ -182,6 +182,38 @@ export class LedgerWireController {
     );
   }
 
+  @Get('committee-receipt-vouchers/:code')
+  @RequirePermissions('VIEW_COMMITTEE_RECEIPT_VOUCHER')
+  getCommitteeReceiptVoucherByCode(
+    @TenantConnection() tenantDb: DataSource,
+    @Param('code') code: string,
+    @Req() req: Request,
+  ) {
+    const user = req.user as TenantRequestUser;
+    return this.ledgerWireService.getCommitteeReceiptVoucherByCode(
+      tenantDb,
+      user.businessId!,
+      decodeURIComponent(code),
+      user.userId,
+    );
+  }
+
+  @Get('committee-payment-vouchers/:code')
+  @RequirePermissions('VIEW_COMMITTEE_PAYMENT_VOUCHER')
+  getCommitteePaymentVoucherByCode(
+    @TenantConnection() tenantDb: DataSource,
+    @Param('code') code: string,
+    @Req() req: Request,
+  ) {
+    const user = req.user as TenantRequestUser;
+    return this.ledgerWireService.getCommitteePaymentVoucherByCode(
+      tenantDb,
+      user.businessId!,
+      decodeURIComponent(code),
+      user.userId,
+    );
+  }
+
   @Get('salary-vouchers/:code')
   @RequirePermissions('VIEW_SALARY_VOUCHER')
   getSalaryVoucherByCode(

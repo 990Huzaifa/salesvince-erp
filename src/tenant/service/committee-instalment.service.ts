@@ -1,0 +1,312 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DataSource, IsNull } from 'typeorm';
+import { ActivityLogService } from './activity-log.service';
+import { CommitteeService } from './committee.service';
+import { CreateCommitteeInstalmentDto } from '../dto/committee/create-committee-instalment.dto';
+import { UpdateCommitteeInstalmentDto } from '../dto/committee/update-committee-instalment.dto';
+import {
+  Committee,
+  CommitteeStatus,
+} from 'src/tenant-db/entities/committee.entity';
+import { CommitteeInstalment } from 'src/tenant-db/entities/committee-instalment.entity';
+
+@Injectable()
+export class CommitteeInstalmentService {
+  constructor(
+    private readonly activityLogService: ActivityLogService,
+    private readonly committeeService: CommitteeService,
+  ) {}
+
+  private assertBusinessId(businessId?: string): string {
+    if (!businessId) {
+      throw new BadRequestException('Business context is required');
+    }
+    return businessId;
+  }
+
+  private parseDate(value: string, field: string): Date {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      throw new BadRequestException(`Invalid ${field}`);
+    }
+    return date;
+  }
+
+  private roundAmount(value: number): number {
+    return Math.round(value * 100) / 100;
+  }
+
+  private mapInstalment(instalment: CommitteeInstalment) {
+    return {
+      id: instalment.id,
+      committeeId: instalment.committeeId,
+      instalmentNumber: instalment.instalmentNumber,
+      instalmentMonth: instalment.instalmentMonth,
+      dueDate: instalment.dueDate,
+      instalmentAmount: Number(instalment.instalmentAmount),
+      remarks: instalment.remarks,
+      createdAt: instalment.createdAt,
+      updatedAt: instalment.updatedAt,
+    };
+  }
+
+  private assertCommitteeAllowsRecords(committee: Committee): void {
+    if (
+      committee.status === CommitteeStatus.COMPLETED ||
+      committee.status === CommitteeStatus.CANCELLED
+    ) {
+      throw new BadRequestException(
+        'Cannot modify instalments on a completed or cancelled committee',
+      );
+    }
+  }
+
+  private async findInstalmentForBusiness(
+    tenantDb: DataSource,
+    businessId: string,
+    instalmentId: string,
+  ): Promise<CommitteeInstalment> {
+    const instalment = await tenantDb
+      .getRepository(CommitteeInstalment)
+      .createQueryBuilder('instalment')
+      .innerJoinAndSelect('instalment.committee', 'committee')
+      .where('instalment.id = :instalmentId', { instalmentId })
+      .andWhere('instalment.deletedAt IS NULL')
+      .andWhere('committee.businessId = :businessId', { businessId })
+      .andWhere('committee.deletedAt IS NULL')
+      .getOne();
+
+    if (!instalment) {
+      throw new NotFoundException('Committee instalment not found');
+    }
+
+    return instalment;
+  }
+
+  async create(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    dto: CreateCommitteeInstalmentDto,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const committee = await this.committeeService.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      dto.committeeId,
+    );
+    this.assertCommitteeAllowsRecords(committee);
+
+    const instalmentNumber = Math.floor(Number(dto.instalmentNumber));
+    if (instalmentNumber > committee.totalMembers) {
+      throw new BadRequestException(
+        `instalmentNumber cannot exceed totalMembers (${committee.totalMembers})`,
+      );
+    }
+
+    const existing = await tenantDb.getRepository(CommitteeInstalment).findOne({
+      where: {
+        committeeId: committee.id,
+        instalmentNumber,
+        deletedAt: IsNull(),
+      },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `Instalment number ${instalmentNumber} already exists for this committee`,
+      );
+    }
+
+    const created = await tenantDb.getRepository(CommitteeInstalment).save(
+      tenantDb.getRepository(CommitteeInstalment).create({
+        committeeId: committee.id,
+        instalmentNumber,
+        instalmentMonth: this.parseDate(dto.instalmentMonth, 'instalmentMonth'),
+        dueDate: dto.dueDate
+          ? this.parseDate(dto.dueDate, 'dueDate')
+          : null,
+        instalmentAmount: this.roundAmount(Number(dto.instalmentAmount)),
+        remarks: dto.remarks?.trim() || null,
+      }),
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_INSTALMENT_CREATED',
+      description: `Committee ${committee.committeeNumber} instalment #${created.instalmentNumber} created`,
+      metadata: {
+        committeeId: committee.id,
+        instalmentId: created.id,
+        instalmentNumber: created.instalmentNumber,
+      },
+    });
+
+    return { data: this.mapInstalment(created) };
+  }
+
+  async list(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    options: {
+      committeeId: string;
+      page: number;
+      limit: number;
+    },
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const committee = await this.committeeService.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      options.committeeId,
+    );
+
+    const page = Math.max(1, options.page || 1);
+    const limit = Math.max(1, options.limit || 20);
+    const skip = (page - 1) * limit;
+
+    const [instalments, total] = await tenantDb
+      .getRepository(CommitteeInstalment)
+      .createQueryBuilder('instalment')
+      .where('instalment.committeeId = :committeeId', {
+        committeeId: committee.id,
+      })
+      .andWhere('instalment.deletedAt IS NULL')
+      .orderBy('instalment.instalmentNumber', 'ASC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_INSTALMENT_LISTED',
+      description: `Committee ${committee.committeeNumber} instalments listed`,
+      metadata: { committeeId: committee.id, total, page, limit },
+    });
+
+    return {
+      data: instalments.map((row) => this.mapInstalment(row)),
+      meta: { total, page, limit },
+    };
+  }
+
+  async view(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    instalmentId: string,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const instalment = await this.findInstalmentForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      instalmentId,
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_INSTALMENT_VIEWED',
+      description: `Committee instalment ${instalment.id} viewed`,
+      metadata: {
+        committeeId: instalment.committeeId,
+        instalmentId: instalment.id,
+      },
+    });
+
+    return { data: this.mapInstalment(instalment) };
+  }
+
+  async edit(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    instalmentId: string,
+    dto: UpdateCommitteeInstalmentDto,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const instalment = await this.findInstalmentForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      instalmentId,
+    );
+    this.assertCommitteeAllowsRecords(instalment.committee);
+
+    if (dto.instalmentMonth !== undefined) {
+      instalment.instalmentMonth = this.parseDate(
+        dto.instalmentMonth,
+        'instalmentMonth',
+      );
+    }
+
+    if (dto.dueDate !== undefined) {
+      instalment.dueDate = dto.dueDate
+        ? this.parseDate(dto.dueDate, 'dueDate')
+        : null;
+    }
+
+    if (dto.instalmentAmount !== undefined) {
+      instalment.instalmentAmount = this.roundAmount(
+        Number(dto.instalmentAmount),
+      );
+    }
+
+    if (dto.remarks !== undefined) {
+      instalment.remarks = dto.remarks?.trim() || null;
+    }
+
+    const updated = await tenantDb
+      .getRepository(CommitteeInstalment)
+      .save(instalment);
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_INSTALMENT_UPDATED',
+      description: `Committee instalment #${updated.instalmentNumber} updated`,
+      metadata: {
+        committeeId: updated.committeeId,
+        instalmentId: updated.id,
+      },
+    });
+
+    return { data: this.mapInstalment(updated) };
+  }
+
+  async remove(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    instalmentId: string,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const instalment = await this.findInstalmentForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      instalmentId,
+    );
+    this.assertCommitteeAllowsRecords(instalment.committee);
+
+    await tenantDb.getRepository(CommitteeInstalment).softRemove(instalment);
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_INSTALMENT_DELETED',
+      description: `Committee instalment #${instalment.instalmentNumber} deleted`,
+      metadata: {
+        committeeId: instalment.committeeId,
+        instalmentId: instalment.id,
+      },
+    });
+
+    return { data: { id: instalment.id, deleted: true } };
+  }
+}

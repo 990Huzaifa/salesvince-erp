@@ -14,6 +14,12 @@ import {
 import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
 import { ChartOfAccount } from 'src/tenant-db/entities/chart-of-account.entity';
 import { Loan } from 'src/tenant-db/entities/loan.entity';
+import {
+  Committee,
+  CommitteeStatus,
+} from 'src/tenant-db/entities/committee.entity';
+import { CommitteeInstalment } from 'src/tenant-db/entities/committee-instalment.entity';
+import { CommitteeBidding } from 'src/tenant-db/entities/committee-bidding.entity';
 import { User } from 'src/tenant-db/entities/user.entity';
 import {
   PaymentMethod,
@@ -31,6 +37,8 @@ import {
 } from '../report/report-query.helper';
 import { TransactionService } from '../transaction.service';
 import {
+  CommitteePaymentVoucherPayload,
+  CommitteeReceiptVoucherPayload,
   ContraVoucherPayload,
   ExpenseVoucherPayload,
   LoanPaymentVoucherPayload,
@@ -63,6 +71,117 @@ export class VoucherOperationsService {
     entity: EntityTarget<T>,
   ): Repository<T> {
     return source.getRepository(entity) as Repository<T>;
+  }
+
+  private assertCommitteeOpenForVoucher(committee: Committee): void {
+    if (
+      committee.status === CommitteeStatus.COMPLETED ||
+      committee.status === CommitteeStatus.CANCELLED
+    ) {
+      throw new BadRequestException(
+        'Cannot post vouchers against a completed or cancelled committee',
+      );
+    }
+  }
+
+  private async resolveCommitteeLedgerAccountId(
+    manager: EntityManager,
+    businessId: string,
+    committeeId: string,
+    options?: {
+      committeeInstalmentId?: string;
+      committeeBiddingId?: string;
+    },
+  ): Promise<string> {
+    const committee = await manager.getRepository(Committee).findOne({
+      where: { id: committeeId, businessId, deletedAt: IsNull() },
+    });
+    if (!committee) {
+      throw new NotFoundException('Committee not found');
+    }
+    this.assertCommitteeOpenForVoucher(committee);
+
+    if (options?.committeeInstalmentId) {
+      const instalment = await manager
+        .getRepository(CommitteeInstalment)
+        .findOne({
+          where: {
+            id: options.committeeInstalmentId,
+            committeeId: committee.id,
+            deletedAt: IsNull(),
+          },
+        });
+      if (!instalment) {
+        throw new NotFoundException(
+          'Committee instalment not found for this committee',
+        );
+      }
+    }
+
+    if (options?.committeeBiddingId) {
+      const bidding = await manager.getRepository(CommitteeBidding).findOne({
+        where: {
+          id: options.committeeBiddingId,
+          committeeId: committee.id,
+          deletedAt: IsNull(),
+        },
+      });
+      if (!bidding) {
+        throw new NotFoundException(
+          'Committee bidding not found for this committee',
+        );
+      }
+    }
+
+    await this.assertPostableAccount(
+      manager,
+      businessId,
+      committee.committeeAccId,
+      'Committee ledger',
+    );
+    return committee.committeeAccId;
+  }
+
+  private isCommitteeVoucherRef(
+    referenceType: AccountTransactionReferenceType | string,
+  ): boolean {
+    return (
+      referenceType === 'COMMITTEE_PAYMENT_VOUCHER' ||
+      referenceType === 'COMMITTEE_RECEIPT_VOUCHER' ||
+      referenceType ===
+        AccountTransactionReferenceType.COMMITTEE_PAYMENT_VOUCHER ||
+      referenceType ===
+        AccountTransactionReferenceType.COMMITTEE_RECEIPT_VOUCHER
+    );
+  }
+
+  private applyCommitteeVoucherJoins<T extends VoucherEntity>(
+    qb: ReturnType<Repository<T>['createQueryBuilder']>,
+    alias: string,
+    businessId: string,
+    referenceType: AccountTransactionReferenceType | string,
+  ): void {
+    qb.innerJoinAndSelect(`${alias}.committee`, 'committee')
+      .innerJoinAndSelect(`${alias}.acc`, 'acc')
+      .andWhere('committee.businessId = :businessId', { businessId })
+      .andWhere('committee.deletedAt IS NULL');
+
+    if (
+      referenceType === 'COMMITTEE_PAYMENT_VOUCHER' ||
+      referenceType === AccountTransactionReferenceType.COMMITTEE_PAYMENT_VOUCHER
+    ) {
+      qb.innerJoinAndSelect(
+        `${alias}.committeeInstalment`,
+        'committeeInstalment',
+      );
+    }
+
+    if (
+      referenceType === 'COMMITTEE_RECEIPT_VOUCHER' ||
+      referenceType === AccountTransactionReferenceType.COMMITTEE_RECEIPT_VOUCHER
+    ) {
+      qb.innerJoinAndSelect(`${alias}.committeeBidding`, 'committeeBidding');
+    }
   }
 
   private async generateVoucherNumber<T extends VoucherEntity>(
@@ -302,6 +421,26 @@ export class VoucherOperationsService {
       };
     }
 
+    if (config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER') {
+      return {
+        ...payment,
+        committeeId: dto.committeeId ?? voucher.committeeId!,
+        committeeBiddingId:
+          dto.committeeBiddingId ?? voucher.committeeBiddingId!,
+        accId: dto.accId ?? voucher.accId!,
+      };
+    }
+
+    if (config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER') {
+      return {
+        ...payment,
+        committeeId: dto.committeeId ?? voucher.committeeId!,
+        committeeInstalmentId:
+          dto.committeeInstalmentId ?? voucher.committeeInstalmentId!,
+        accId: dto.accId ?? voucher.accId!,
+      };
+    }
+
     return {
       ...payment,
       fromAccId: dto.fromAccId ?? voucher.fromAccId!,
@@ -444,6 +583,50 @@ export class VoucherOperationsService {
       return { partyLedgerAccountId: loan.loanAccId };
     }
 
+    if (config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER') {
+      const receiptDto = dto as CommitteeReceiptVoucherPayload;
+      await this.assertPostableAccount(
+        manager,
+        businessId,
+        receiptDto.accId,
+        'Receiving',
+      );
+      if (!receiptDto.committeeId || !receiptDto.committeeBiddingId) {
+        throw new BadRequestException(
+          'committeeId and committeeBiddingId are required for committee receipts',
+        );
+      }
+      const committeeAccId = await this.resolveCommitteeLedgerAccountId(
+        manager,
+        businessId,
+        receiptDto.committeeId,
+        { committeeBiddingId: receiptDto.committeeBiddingId },
+      );
+      return { partyLedgerAccountId: committeeAccId };
+    }
+
+    if (config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER') {
+      const paymentDto = dto as CommitteePaymentVoucherPayload;
+      await this.assertPostableAccount(
+        manager,
+        businessId,
+        paymentDto.accId,
+        'Payment',
+      );
+      if (!paymentDto.committeeId || !paymentDto.committeeInstalmentId) {
+        throw new BadRequestException(
+          'committeeId and committeeInstalmentId are required for committee payments',
+        );
+      }
+      const committeeAccId = await this.resolveCommitteeLedgerAccountId(
+        manager,
+        businessId,
+        paymentDto.committeeId,
+        { committeeInstalmentId: paymentDto.committeeInstalmentId },
+      );
+      return { partyLedgerAccountId: committeeAccId };
+    }
+
     return {};
   }
 
@@ -483,10 +666,26 @@ export class VoucherOperationsService {
       const loanPaymentDto = dto as LoanPaymentVoucherPayload;
       repo.loanId = loanPaymentDto.loanId;
       repo.accId = loanPaymentDto.accId;
-      repo.principalAmount = this.roundAmount(Number(loanPaymentDto.principalAmount));
-      repo.interestAmount = this.roundAmount(Number(loanPaymentDto.interestAmount));
+      repo.principalAmount = this.roundAmount(
+        Number(loanPaymentDto.principalAmount),
+      );
+      repo.interestAmount = this.roundAmount(
+        Number(loanPaymentDto.interestAmount),
+      );
       repo.feeAmount = this.roundAmount(Number(loanPaymentDto.feeAmount));
-      repo.penaltyAmount = this.roundAmount(Number(loanPaymentDto.penaltyAmount));
+      repo.penaltyAmount = this.roundAmount(
+        Number(loanPaymentDto.penaltyAmount),
+      );
+    } else if (config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER') {
+      const committeeReceiptDto = dto as CommitteeReceiptVoucherPayload;
+      repo.committeeId = committeeReceiptDto.committeeId;
+      repo.committeeBiddingId = committeeReceiptDto.committeeBiddingId;
+      repo.accId = committeeReceiptDto.accId;
+    } else if (config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER') {
+      const committeePaymentDto = dto as CommitteePaymentVoucherPayload;
+      repo.committeeId = committeePaymentDto.committeeId;
+      repo.committeeInstalmentId = committeePaymentDto.committeeInstalmentId;
+      repo.accId = committeePaymentDto.accId;
     }
 
     return repo;
@@ -576,6 +775,26 @@ export class VoucherOperationsService {
       if (dto.penaltyAmount !== undefined) {
         voucher.penaltyAmount = this.roundAmount(Number(dto.penaltyAmount));
       }
+    } else if (config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER') {
+      if (dto.committeeId !== undefined) {
+        voucher.committeeId = String(dto.committeeId);
+      }
+      if (dto.committeeBiddingId !== undefined) {
+        voucher.committeeBiddingId = String(dto.committeeBiddingId);
+      }
+      if (dto.accId !== undefined) {
+        voucher.accId = String(dto.accId);
+      }
+    } else if (config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER') {
+      if (dto.committeeId !== undefined) {
+        voucher.committeeId = String(dto.committeeId);
+      }
+      if (dto.committeeInstalmentId !== undefined) {
+        voucher.committeeInstalmentId = String(dto.committeeInstalmentId);
+      }
+      if (dto.accId !== undefined) {
+        voucher.accId = String(dto.accId);
+      }
     }
   }
 
@@ -592,12 +811,28 @@ export class VoucherOperationsService {
     voucher: T,
   ): Promise<string | undefined> {
     if (!config.hasParty) {
+      if (this.isCommitteeVoucherRef(config.referenceType)) {
+        if (!voucher.committeeId) {
+          throw new BadRequestException('committeeId is required');
+        }
+        return this.resolveCommitteeLedgerAccountId(
+          manager,
+          businessId,
+          voucher.committeeId,
+          {
+            committeeInstalmentId: voucher.committeeInstalmentId ?? undefined,
+            committeeBiddingId: voucher.committeeBiddingId ?? undefined,
+          },
+        );
+      }
+
       if (
         config.referenceType !== 'LOAN_RECEIPT_VOUCHER' &&
         config.referenceType !== 'LOAN_PAYMENT_VOUCHER'
       ) {
         return undefined;
       }
+
       const loan = await manager.getRepository(Loan).findOne({
         where: { id: voucher.loanId!, businessId, deletedAt: IsNull() },
       });
@@ -911,6 +1146,13 @@ export class VoucherOperationsService {
         .innerJoinAndSelect(`${alias}.acc`, 'acc')
         .where('loan.businessId = :businessId', { businessId })
         .andWhere('loan.deletedAt IS NULL');
+    } else if (this.isCommitteeVoucherRef(config.referenceType)) {
+      this.applyCommitteeVoucherJoins(
+        qb,
+        alias,
+        businessId,
+        config.referenceType,
+      );
     } else {
       qb.innerJoinAndSelect(`${alias}.acc`, 'acc')
         .leftJoinAndSelect(`${alias}.expenseAcc`, 'expenseAcc')
@@ -920,6 +1162,33 @@ export class VoucherOperationsService {
 
     if (options.status) {
       qb.andWhere(`${alias}.status = :status`, { status: options.status });
+    }
+
+    if (
+      this.isCommitteeVoucherRef(config.referenceType) &&
+      options.committeeId
+    ) {
+      qb.andWhere(`${alias}.committeeId = :committeeId`, {
+        committeeId: options.committeeId,
+      });
+    }
+
+    if (
+      config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER' &&
+      options.committeeInstalmentId
+    ) {
+      qb.andWhere(`${alias}.committeeInstalmentId = :committeeInstalmentId`, {
+        committeeInstalmentId: options.committeeInstalmentId,
+      });
+    }
+
+    if (
+      config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER' &&
+      options.committeeBiddingId
+    ) {
+      qb.andWhere(`${alias}.committeeBiddingId = :committeeBiddingId`, {
+        committeeBiddingId: options.committeeBiddingId,
+      });
     }
 
     if (
@@ -1097,6 +1366,13 @@ export class VoucherOperationsService {
         .innerJoinAndSelect(`${alias}.acc`, 'acc')
         .andWhere('loan.businessId = :businessId', { businessId })
         .andWhere('loan.deletedAt IS NULL');
+    } else if (this.isCommitteeVoucherRef(config.referenceType)) {
+      this.applyCommitteeVoucherJoins(
+        qb,
+        alias,
+        businessId,
+        config.referenceType,
+      );
     } else {
       qb.innerJoinAndSelect(`${alias}.acc`, 'acc')
         .leftJoinAndSelect(`${alias}.expenseAcc`, 'expenseAcc')
@@ -1305,8 +1581,8 @@ export class VoucherOperationsService {
             paymentMethod: voucher.paymentMethod,
             paymentDate: voucher.paymentDate,
             paymentAmount: voucher.paymentAmount,
-            loanId: voucher.loanId,
-            accId: voucher.accId,
+            loanId: voucher.loanId!,
+            accId: voucher.accId!,
           },
           { excludeVoucherId: voucher.id },
         );
@@ -1320,12 +1596,44 @@ export class VoucherOperationsService {
             paymentMethod: voucher.paymentMethod,
             paymentDate: voucher.paymentDate,
             paymentAmount: voucher.paymentAmount,
-            loanId: voucher.loanId,
-            accId: voucher.accId,
+            loanId: voucher.loanId!,
+            accId: voucher.accId!,
             principalAmount: voucher.principalAmount ?? 0,
             interestAmount: voucher.interestAmount ?? 0,
             feeAmount: voucher.feeAmount ?? 0,
             penaltyAmount: voucher.penaltyAmount ?? 0,
+          },
+          { excludeVoucherId: voucher.id },
+        );
+      } else if (config.referenceType === 'COMMITTEE_RECEIPT_VOUCHER') {
+        await this.validateCreatePayload(
+          manager,
+          businessId,
+          config,
+          {
+            voucherNumber: voucher.voucherNumber,
+            paymentMethod: voucher.paymentMethod,
+            paymentDate: voucher.paymentDate,
+            paymentAmount: voucher.paymentAmount,
+            committeeId: voucher.committeeId!,
+            committeeBiddingId: voucher.committeeBiddingId!,
+            accId: voucher.accId!,
+          },
+          { excludeVoucherId: voucher.id },
+        );
+      } else if (config.referenceType === 'COMMITTEE_PAYMENT_VOUCHER') {
+        await this.validateCreatePayload(
+          manager,
+          businessId,
+          config,
+          {
+            voucherNumber: voucher.voucherNumber,
+            paymentMethod: voucher.paymentMethod,
+            paymentDate: voucher.paymentDate,
+            paymentAmount: voucher.paymentAmount,
+            committeeId: voucher.committeeId!,
+            committeeInstalmentId: voucher.committeeInstalmentId!,
+            accId: voucher.accId!,
           },
           { excludeVoucherId: voucher.id },
         );

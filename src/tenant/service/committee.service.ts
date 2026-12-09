@@ -1,0 +1,483 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Brackets, DataSource, IsNull } from 'typeorm';
+import { ActivityLogService } from './activity-log.service';
+import { CreateCommitteeDto } from '../dto/committee/create-committee.dto';
+import { UpdateCommitteeDto } from '../dto/committee/update-committee.dto';
+import { UpdateCommitteeStatusDto } from '../dto/committee/update-committee-status.dto';
+import { ChartOfAccount } from 'src/tenant-db/entities/chart-of-account.entity';
+import {
+  Committee,
+  CommitteeFrequency,
+  CommitteeStatus,
+} from 'src/tenant-db/entities/committee.entity';
+
+const COMMITTEE_NUMBER_PREFIX = 'COM';
+
+@Injectable()
+export class CommitteeService {
+  constructor(private readonly activityLogService: ActivityLogService) {}
+
+  private assertBusinessId(businessId?: string): string {
+    if (!businessId) {
+      throw new BadRequestException('Business context is required');
+    }
+    return businessId;
+  }
+
+  private parseDate(value: string, field: string): Date {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      throw new BadRequestException(`Invalid ${field}`);
+    }
+    return date;
+  }
+
+  private validateDateRange(
+    startDate: Date,
+    expectedEndDate: Date | null,
+  ): void {
+    if (expectedEndDate && startDate > expectedEndDate) {
+      throw new BadRequestException(
+        'startDate must be on or before expectedEndDate',
+      );
+    }
+  }
+
+  private roundAmount(value: number): number {
+    return Math.round(value * 100) / 100;
+  }
+
+  private async assertAccountForBusiness(
+    tenantDb: DataSource,
+    businessId: string,
+    accountId: string,
+  ): Promise<ChartOfAccount> {
+    const account = await tenantDb.getRepository(ChartOfAccount).findOne({
+      where: { id: accountId, businessId, deletedAt: IsNull() },
+    });
+
+    if (!account) {
+      throw new NotFoundException('committeeAccId account not found');
+    }
+
+    if (!account.isPostable) {
+      throw new BadRequestException('committeeAccId must be a postable account');
+    }
+
+    return account;
+  }
+
+  private async generateCommitteeNumber(tenantDb: DataSource): Promise<string> {
+    const last = await tenantDb
+      .getRepository(Committee)
+      .createQueryBuilder('committee')
+      .withDeleted()
+      .where('committee.committeeNumber LIKE :prefix', {
+        prefix: `${COMMITTEE_NUMBER_PREFIX}-%`,
+      })
+      .orderBy('committee.committeeNumber', 'DESC')
+      .getOne();
+
+    let next = 1;
+    if (last) {
+      const suffix = last.committeeNumber.replace(
+        `${COMMITTEE_NUMBER_PREFIX}-`,
+        '',
+      );
+      next = (parseInt(suffix, 10) || 0) + 1;
+    }
+
+    return `${COMMITTEE_NUMBER_PREFIX}-${String(next).padStart(5, '0')}`;
+  }
+
+  private async resolveCommitteeNumber(tenantDb: DataSource): Promise<string> {
+    const resolved = await this.generateCommitteeNumber(tenantDb);
+
+    const existing = await tenantDb
+      .getRepository(Committee)
+      .createQueryBuilder('committee')
+      .withDeleted()
+      .where('committee.committeeNumber = :committeeNumber', {
+        committeeNumber: resolved,
+      })
+      .getOne();
+
+    if (existing) {
+      throw new ConflictException(
+        'Committee with this committee number already exists',
+      );
+    }
+
+    return resolved;
+  }
+
+  mapCommittee(committee: Committee) {
+    return {
+      id: committee.id,
+      businessId: committee.businessId,
+      committeeNumber: committee.committeeNumber,
+      committeeName: committee.committeeName,
+      committeeAmount: Number(committee.committeeAmount),
+      organizerName: committee.organizerName,
+      totalMembers: committee.totalMembers,
+      frequency: committee.frequency,
+      startDate: committee.startDate,
+      expectedEndDate: committee.expectedEndDate,
+      description: committee.description,
+      committeeAccId: committee.committeeAccId,
+      committeeAcc: committee.committeeAcc
+        ? {
+            id: committee.committeeAcc.id,
+            code: committee.committeeAcc.code,
+            name: committee.committeeAcc.name,
+          }
+        : null,
+      status: committee.status,
+      createdAt: committee.createdAt,
+      updatedAt: committee.updatedAt,
+    };
+  }
+
+  private committeeQueryForBusiness(tenantDb: DataSource, businessId: string) {
+    return tenantDb
+      .getRepository(Committee)
+      .createQueryBuilder('committee')
+      .where('committee.businessId = :businessId', { businessId })
+      .andWhere('committee.deletedAt IS NULL');
+  }
+
+  async findCommitteeForBusiness(
+    tenantDb: DataSource,
+    businessId: string,
+    committeeId: string,
+  ): Promise<Committee> {
+    const committee = await this.committeeQueryForBusiness(tenantDb, businessId)
+      .leftJoinAndSelect('committee.committeeAcc', 'committeeAcc')
+      .andWhere('committee.id = :committeeId', { committeeId })
+      .getOne();
+
+    if (!committee) {
+      throw new NotFoundException('Committee not found');
+    }
+
+    return committee;
+  }
+
+  private assertEditable(committee: Committee): void {
+    if (
+      committee.status === CommitteeStatus.COMPLETED ||
+      committee.status === CommitteeStatus.CANCELLED
+    ) {
+      throw new BadRequestException(
+        'Completed or cancelled committees cannot be edited',
+      );
+    }
+  }
+
+  private assertAllowedStatusTransition(
+    currentStatus: CommitteeStatus,
+    nextStatus: CommitteeStatus,
+  ): void {
+    if (currentStatus === nextStatus) {
+      throw new BadRequestException(`Committee is already ${nextStatus}`);
+    }
+
+    const transitions: Record<CommitteeStatus, CommitteeStatus[]> = {
+      [CommitteeStatus.DRAFT]: [
+        CommitteeStatus.ACTIVE,
+        CommitteeStatus.CANCELLED,
+      ],
+      [CommitteeStatus.ACTIVE]: [
+        CommitteeStatus.PAYOUT_RECEIVED,
+        CommitteeStatus.SETTLEMENT_PENDING,
+        CommitteeStatus.COMPLETED,
+        CommitteeStatus.CANCELLED,
+      ],
+      [CommitteeStatus.PAYOUT_RECEIVED]: [
+        CommitteeStatus.SETTLEMENT_PENDING,
+        CommitteeStatus.COMPLETED,
+        CommitteeStatus.CANCELLED,
+      ],
+      [CommitteeStatus.SETTLEMENT_PENDING]: [
+        CommitteeStatus.COMPLETED,
+        CommitteeStatus.CANCELLED,
+      ],
+      [CommitteeStatus.COMPLETED]: [],
+      [CommitteeStatus.CANCELLED]: [],
+    };
+
+    if (!transitions[currentStatus].includes(nextStatus)) {
+      throw new BadRequestException(
+        `Status transition not allowed: ${currentStatus} -> ${nextStatus}`,
+      );
+    }
+  }
+
+  async create(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    dto: CreateCommitteeDto,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const startDate = this.parseDate(dto.startDate, 'startDate');
+    const expectedEndDate = dto.expectedEndDate
+      ? this.parseDate(dto.expectedEndDate, 'expectedEndDate')
+      : null;
+    this.validateDateRange(startDate, expectedEndDate);
+
+    await this.assertAccountForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      dto.committeeAccId,
+    );
+
+    const committeeNumber = await this.resolveCommitteeNumber(tenantDb);
+
+    const created = await tenantDb.getRepository(Committee).save(
+      tenantDb.getRepository(Committee).create({
+        businessId: scopedBusinessId,
+        committeeNumber,
+        committeeName: dto.committeeName.trim(),
+        committeeAmount: this.roundAmount(Number(dto.committeeAmount)),
+        organizerName: dto.organizerName?.trim() || null,
+        totalMembers: Math.floor(Number(dto.totalMembers)),
+        frequency: dto.frequency ?? CommitteeFrequency.MONTHLY,
+        startDate,
+        expectedEndDate,
+        description: dto.description?.trim() || null,
+        committeeAccId: dto.committeeAccId,
+        status: CommitteeStatus.DRAFT,
+      }),
+    );
+
+    const loaded = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      created.id,
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_CREATED',
+      description: `Committee ${loaded.committeeNumber} created`,
+      metadata: {
+        committeeId: loaded.id,
+        committeeNumber: loaded.committeeNumber,
+      },
+    });
+
+    return { data: this.mapCommittee(loaded) };
+  }
+
+  async list(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    options: {
+      page: number;
+      limit: number;
+      search?: string;
+      status?: CommitteeStatus;
+    },
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const page = Math.max(1, options.page || 1);
+    const limit = Math.max(1, options.limit || 10);
+    const skip = (page - 1) * limit;
+
+    const qb = this.committeeQueryForBusiness(tenantDb, scopedBusinessId)
+      .leftJoinAndSelect('committee.committeeAcc', 'committeeAcc');
+
+    if (options.status) {
+      qb.andWhere('committee.status = :status', { status: options.status });
+    }
+
+    if (options.search?.trim()) {
+      const search = `%${options.search.trim()}%`;
+      qb.andWhere(
+        new Brackets((sub) => {
+          sub
+            .where('committee.committeeName ILIKE :search', { search })
+            .orWhere('committee.committeeNumber ILIKE :search', { search })
+            .orWhere('committee.organizerName ILIKE :search', { search })
+            .orWhere('committeeAcc.name ILIKE :search', { search });
+        }),
+      );
+    }
+
+    const [committees, total] = await qb
+      .orderBy('committee.createdAt', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_LISTED',
+      description: 'Committees listed',
+      metadata: { total, page, limit },
+    });
+
+    return {
+      data: committees.map((committee) => this.mapCommittee(committee)),
+      meta: { total, page, limit },
+    };
+  }
+
+  async view(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    committeeId: string,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const committee = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      committeeId,
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_VIEWED',
+      description: `Committee ${committee.committeeNumber} viewed`,
+      metadata: {
+        committeeId: committee.id,
+        committeeNumber: committee.committeeNumber,
+      },
+    });
+
+    return { data: this.mapCommittee(committee) };
+  }
+
+  async edit(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    committeeId: string,
+    dto: UpdateCommitteeDto,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const committee = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      committeeId,
+    );
+    this.assertEditable(committee);
+
+    if (dto.committeeName !== undefined) {
+      committee.committeeName = dto.committeeName.trim();
+    }
+
+    if (dto.committeeAmount !== undefined) {
+      committee.committeeAmount = this.roundAmount(Number(dto.committeeAmount));
+    }
+
+    if (dto.organizerName !== undefined) {
+      committee.organizerName = dto.organizerName?.trim() || null;
+    }
+
+    if (dto.totalMembers !== undefined) {
+      committee.totalMembers = Math.floor(Number(dto.totalMembers));
+    }
+
+    if (dto.frequency !== undefined) {
+      committee.frequency = dto.frequency;
+    }
+
+    const startDate =
+      dto.startDate !== undefined
+        ? this.parseDate(dto.startDate, 'startDate')
+        : committee.startDate;
+    const expectedEndDate =
+      dto.expectedEndDate !== undefined
+        ? dto.expectedEndDate
+          ? this.parseDate(dto.expectedEndDate, 'expectedEndDate')
+          : null
+        : committee.expectedEndDate;
+    this.validateDateRange(startDate, expectedEndDate);
+    committee.startDate = startDate;
+    committee.expectedEndDate = expectedEndDate;
+
+    if (dto.description !== undefined) {
+      committee.description = dto.description?.trim() || null;
+    }
+
+    if (dto.committeeAccId !== undefined) {
+      await this.assertAccountForBusiness(
+        tenantDb,
+        scopedBusinessId,
+        dto.committeeAccId,
+      );
+      committee.committeeAccId = dto.committeeAccId;
+    }
+
+    const updated = await tenantDb.getRepository(Committee).save(committee);
+    const loaded = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      updated.id,
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_UPDATED',
+      description: `Committee ${loaded.committeeNumber} updated`,
+      metadata: {
+        committeeId: loaded.id,
+        committeeNumber: loaded.committeeNumber,
+      },
+    });
+
+    return { data: this.mapCommittee(loaded) };
+  }
+
+  async updateStatus(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    committeeId: string,
+    dto: UpdateCommitteeStatusDto,
+    actorUserId: string,
+  ) {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const committee = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      committeeId,
+    );
+
+    this.assertAllowedStatusTransition(committee.status, dto.status);
+    committee.status = dto.status;
+    await tenantDb.getRepository(Committee).save(committee);
+
+    const loaded = await this.findCommitteeForBusiness(
+      tenantDb,
+      scopedBusinessId,
+      committee.id,
+    );
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'COMMITTEE_STATUS_CHANGED',
+      description: `Committee ${loaded.committeeNumber} status changed to ${loaded.status}`,
+      metadata: {
+        committeeId: loaded.id,
+        committeeNumber: loaded.committeeNumber,
+        status: loaded.status,
+      },
+    });
+
+    return { data: this.mapCommittee(loaded) };
+  }
+}
