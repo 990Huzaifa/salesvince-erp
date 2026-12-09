@@ -45,7 +45,6 @@ export class CommitteeInstalmentService {
     return {
       id: instalment.id,
       committeeId: instalment.committeeId,
-      instalmentNumber: instalment.instalmentNumber,
       instalmentMonth: instalment.instalmentMonth,
       dueDate: instalment.dueDate,
       instalmentAmount: Number(instalment.instalmentAmount),
@@ -102,31 +101,44 @@ export class CommitteeInstalmentService {
     );
     this.assertCommitteeAllowsRecords(committee);
 
-    const instalmentNumber = Math.floor(Number(dto.instalmentNumber));
-    if (instalmentNumber > committee.totalMembers) {
+    const existingCount = await tenantDb
+      .getRepository(CommitteeInstalment)
+      .count({
+        where: {
+          committeeId: committee.id,
+          deletedAt: IsNull(),
+        },
+      });
+    if (existingCount >= committee.totalMembers) {
       throw new BadRequestException(
-        `instalmentNumber cannot exceed totalMembers (${committee.totalMembers})`,
+        `Cannot add more than totalMembers (${committee.totalMembers}) instalments`,
       );
     }
 
-    const existing = await tenantDb.getRepository(CommitteeInstalment).findOne({
-      where: {
-        committeeId: committee.id,
-        instalmentNumber,
-        deletedAt: IsNull(),
-      },
-    });
-    if (existing) {
+    const instalmentMonth = this.parseDate(
+      dto.instalmentMonth,
+      'instalmentMonth',
+    );
+
+    const existingMonth = await tenantDb
+      .getRepository(CommitteeInstalment)
+      .findOne({
+        where: {
+          committeeId: committee.id,
+          instalmentMonth,
+          deletedAt: IsNull(),
+        },
+      });
+    if (existingMonth) {
       throw new ConflictException(
-        `Instalment number ${instalmentNumber} already exists for this committee`,
+        'An instalment already exists for this committee month',
       );
     }
 
     const created = await tenantDb.getRepository(CommitteeInstalment).save(
       tenantDb.getRepository(CommitteeInstalment).create({
         committeeId: committee.id,
-        instalmentNumber,
-        instalmentMonth: this.parseDate(dto.instalmentMonth, 'instalmentMonth'),
+        instalmentMonth,
         dueDate: dto.dueDate
           ? this.parseDate(dto.dueDate, 'dueDate')
           : null,
@@ -139,11 +151,11 @@ export class CommitteeInstalmentService {
       actorId: actorUserId,
       businessId: scopedBusinessId,
       action: 'COMMITTEE_INSTALMENT_CREATED',
-      description: `Committee ${committee.committeeNumber} instalment #${created.instalmentNumber} created`,
+      description: `Committee ${committee.committeeNumber} instalment created`,
       metadata: {
         committeeId: committee.id,
         instalmentId: created.id,
-        instalmentNumber: created.instalmentNumber,
+        instalmentMonth: created.instalmentMonth,
       },
     });
 
@@ -178,7 +190,7 @@ export class CommitteeInstalmentService {
         committeeId: committee.id,
       })
       .andWhere('instalment.deletedAt IS NULL')
-      .orderBy('instalment.instalmentNumber', 'ASC')
+      .orderBy('instalment.instalmentMonth', 'ASC')
       .skip(skip)
       .take(limit)
       .getManyAndCount();
@@ -240,10 +252,25 @@ export class CommitteeInstalmentService {
     this.assertCommitteeAllowsRecords(instalment.committee);
 
     if (dto.instalmentMonth !== undefined) {
-      instalment.instalmentMonth = this.parseDate(
+      const instalmentMonth = this.parseDate(
         dto.instalmentMonth,
         'instalmentMonth',
       );
+      const existingMonth = await tenantDb
+        .getRepository(CommitteeInstalment)
+        .findOne({
+          where: {
+            committeeId: instalment.committeeId,
+            instalmentMonth,
+            deletedAt: IsNull(),
+          },
+        });
+      if (existingMonth && existingMonth.id !== instalment.id) {
+        throw new ConflictException(
+          'An instalment already exists for this committee month',
+        );
+      }
+      instalment.instalmentMonth = instalmentMonth;
     }
 
     if (dto.dueDate !== undefined) {
@@ -270,7 +297,7 @@ export class CommitteeInstalmentService {
       actorId: actorUserId,
       businessId: scopedBusinessId,
       action: 'COMMITTEE_INSTALMENT_UPDATED',
-      description: `Committee instalment #${updated.instalmentNumber} updated`,
+      description: `Committee instalment ${updated.id} updated`,
       metadata: {
         committeeId: updated.committeeId,
         instalmentId: updated.id,
@@ -300,7 +327,7 @@ export class CommitteeInstalmentService {
       actorId: actorUserId,
       businessId: scopedBusinessId,
       action: 'COMMITTEE_INSTALMENT_DELETED',
-      description: `Committee instalment #${instalment.instalmentNumber} deleted`,
+      description: `Committee instalment ${instalment.id} deleted`,
       metadata: {
         committeeId: instalment.committeeId,
         instalmentId: instalment.id,

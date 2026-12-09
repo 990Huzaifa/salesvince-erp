@@ -1,6 +1,5 @@
 import {
   IsDateString,
-  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -14,10 +13,6 @@ export class CreateCommitteeInstalmentDto {
   @IsUUID()
   @IsNotEmpty()
   committeeId: string;
-
-  @IsInt()
-  @Min(1)
-  instalmentNumber: number;
 
   @IsDateString()
   instalmentMonth: string;

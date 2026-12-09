@@ -97,8 +97,7 @@ export class CommitteeService {
     let allocated = 0;
 
     return Array.from({ length: months }, (_, index) => {
-      const instalmentNumber = index + 1;
-      const isLast = instalmentNumber === months;
+      const isLast = index === months - 1;
       const instalmentAmount = isLast
         ? this.roundAmount(committeeAmount - allocated)
         : equalAmount;
@@ -110,7 +109,6 @@ export class CommitteeService {
 
       return {
         committeeId,
-        instalmentNumber,
         instalmentMonth: instalmentDate,
         dueDate: instalmentDate,
         instalmentAmount,
@@ -355,11 +353,14 @@ export class CommitteeService {
         ...this.mapCommittee(loaded),
         instalments: instalments
           .slice()
-          .sort((a, b) => a.instalmentNumber - b.instalmentNumber)
+          .sort(
+            (a, b) =>
+              new Date(a.instalmentMonth).getTime() -
+              new Date(b.instalmentMonth).getTime(),
+          )
           .map((instalment) => ({
             id: instalment.id,
             committeeId: instalment.committeeId,
-            instalmentNumber: instalment.instalmentNumber,
             instalmentMonth: instalment.instalmentMonth,
             dueDate: instalment.dueDate,
             instalmentAmount: Number(instalment.instalmentAmount),

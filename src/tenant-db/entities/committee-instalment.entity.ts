@@ -12,7 +12,7 @@ import {
 import { Committee } from './committee.entity';
 
 @Entity('committee_instalments')
-@Index(['committeeId', 'instalmentNumber'], { unique: true })
+@Index(['committeeId', 'instalmentMonth'], { unique: true })
 export class CommitteeInstalment {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -26,11 +26,7 @@ export class CommitteeInstalment {
   @JoinColumn({ name: 'committeeId' })
   committee: Committee;
 
-  /** Monthly sequence (1..N). */
-  @Column({ type: 'int' })
-  instalmentNumber: number;
-
-  /** Calendar month this instalment belongs to (e.g. first day of month). */
+  /** Calendar month / due date for this instalment. */
   @Column({ type: 'date' })
   instalmentMonth: Date;
 
