@@ -22,9 +22,11 @@ import { TenantJwtGuard } from 'src/common/guards/tenant-jwt.guard';
 import { TenantConnection } from 'src/common/tenant/tenant-connection.decorator';
 import type { TenantRequestUser } from 'src/auth/tenant-jwt.strategy';
 import {
+  ClaimAdvanceFlag,
   ClaimSourceType,
   ClaimStatus,
 } from 'src/tenant-db/entities/claim/claim.entity';
+import { IssueClaimFromStockDto } from '../../dto/claim/issue-claim-from-stock.dto';
 import { CreateClaimDto } from '../../dto/claim/create-claim.dto';
 import { DiscardClaimDto } from '../../dto/claim/discard-claim.dto';
 import { ReceiveFromVendorDto } from '../../dto/claim/receive-from-vendor.dto';
@@ -70,12 +72,13 @@ export class ClaimController {
     @Query('search') search?: string,
     @Query('status') status?: ClaimStatus,
     @Query('sourceType') sourceType?: ClaimSourceType,
+    @Query('advanceFlag') advanceFlag?: ClaimAdvanceFlag,
   ) {
     const user = req.user as TenantRequestUser;
     return this.claimService.list(
       tenantDb,
       user.businessId,
-      { page, limit, search, status, sourceType },
+      { page, limit, search, status, sourceType, advanceFlag },
       user.userId,
     );
   }
@@ -173,6 +176,24 @@ export class ClaimController {
       user.businessId,
       id,
       dto,
+      user.userId,
+    );
+  }
+
+  @Post('issue-from-stock/:id')
+  @RequirePermissions('UPDATE_CLAIM_STATUS')
+  issueFromStock(
+    @TenantConnection() tenantDb: DataSource,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: IssueClaimFromStockDto,
+    @Req() req: Request,
+  ) {
+    const user = req.user as TenantRequestUser;
+    return this.claimService.issueFromWarehouseStock(
+      tenantDb,
+      user.businessId,
+      id,
+      dto?.notes,
       user.userId,
     );
   }

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import {
+  ClaimAdvanceFlag,
   ClaimItem,
   ClaimItemUnitOutcome,
   ClaimStatus,
@@ -26,9 +27,11 @@ export function balancesOf(item: ClaimItem): ClaimQtyBalances {
   const rejected = roundQty(item.qtyRejected);
   const given = roundQty(item.qtyGiven);
 
+  const issuedFromStock = roundQty(item.qtyIssuedFromStock);
   const toSend = Math.max(0, claimed - discarded - sent);
   const atVendor = Math.max(0, sent - received - rejected);
-  const readyToGive = Math.max(0, received - given);
+  // Stock already handed to the customer is not ready to give again.
+  const readyToGive = Math.max(0, received - Math.max(given, issuedFromStock));
   const inMyWarehouse = toSend + readyToGive;
   const balanceToGive = toSend + atVendor + readyToGive;
 
@@ -152,8 +155,6 @@ export async function refreshClaimStatusFromBalances(
   let totalToSend = 0;
   let totalAtVendor = 0;
   let totalReady = 0;
-  let totalClaimed = 0;
-  let totalDiscardedOrRejected = 0;
 
   for (const item of items) {
     const b = balancesOf(item);
@@ -161,17 +162,36 @@ export async function refreshClaimStatusFromBalances(
     totalToSend += b.toSend;
     totalAtVendor += b.atVendor;
     totalReady += b.readyToGive;
-    totalClaimed += roundQty(item.claimedQuantity);
-    totalDiscardedOrRejected +=
-      roundQty(item.qtyDiscarded) + roundQty(item.qtyRejected);
   }
 
+  const anyIssued = items.some((item) => roundQty(item.qtyIssuedFromStock) > 0);
+  let advanceFlag: ClaimAdvanceFlag | null = null;
   let next: ClaimStatus;
-  if (totalBalance === 0) {
-    next =
-      totalDiscardedOrRejected >= totalClaimed && totalClaimed > 0
-        ? ClaimStatus.CLOSED
-        : ClaimStatus.CLOSED;
+
+  if (anyIssued) {
+    const vendorOpen = totalAtVendor > 0 || totalToSend > 0;
+    const restockGap = items.some(
+      (item) => roundQty(item.qtyRestocked) < roundQty(item.qtyReceived),
+    );
+    const short = items.some(
+      (item) =>
+        roundQty(item.qtyIssuedFromStock) > 0 && roundQty(item.qtyRejected) > 0,
+    );
+
+    if (vendorOpen || restockGap) {
+      advanceFlag = ClaimAdvanceFlag.ISSUED_FROM_STOCK;
+      if (totalToSend > 0) next = ClaimStatus.VALIDATED;
+      else if (totalAtVendor > 0) next = ClaimStatus.SENT_TO_VENDOR;
+      else next = ClaimStatus.RECEIVED_FROM_VENDOR;
+    } else if (short) {
+      advanceFlag = ClaimAdvanceFlag.VENDOR_SHORT;
+      next = ClaimStatus.RECEIVED_FROM_VENDOR;
+    } else {
+      advanceFlag = ClaimAdvanceFlag.RESTOCKED;
+      next = ClaimStatus.CLOSED;
+    }
+  } else if (totalBalance === 0) {
+    next = ClaimStatus.CLOSED;
   } else if (totalReady > 0) {
     next = ClaimStatus.RECEIVED_FROM_VENDOR;
   } else if (totalAtVendor > 0 && totalToSend === 0) {
@@ -187,11 +207,12 @@ export async function refreshClaimStatusFromBalances(
     `
     UPDATE claims
     SET "status" = $1::claims_status_enum,
-        "closedAt" = $2,
+        "advanceFlag" = COALESCE($2::claims_advanceflag_enum, "advanceFlag"),
+        "closedAt" = $3,
         "updatedAt" = CURRENT_TIMESTAMP
-    WHERE "id" = $3::uuid
+    WHERE "id" = $4::uuid
     `,
-    [next, closedAt, claimId],
+    [next, advanceFlag, closedAt, claimId],
   );
 
   return next;

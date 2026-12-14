@@ -7,6 +7,7 @@ import {
 import { DataSource, EntityManager } from 'typeorm';
 import {
   Claim,
+  ClaimAdvanceFlag,
   ClaimItem,
   ClaimItemUnitOutcome,
   ClaimSourceType,
@@ -96,6 +97,11 @@ export class ClaimFulfillmentService {
         if (claim.sourceType !== ClaimSourceType.CUSTOMER) {
           throw new BadRequestException(
             'DELIVER_TO_CUSTOMER only for CUSTOMER claims',
+          );
+        }
+        if (claim.advanceFlag !== ClaimAdvanceFlag.NONE) {
+          throw new BadRequestException(
+            'Customer was already issued from warehouse stock. Vendor receipt restocks inventory instead of a second delivery.',
           );
         }
       } else if (claim.sourceType !== ClaimSourceType.OWN_LOCATION) {

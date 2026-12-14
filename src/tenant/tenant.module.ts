@@ -91,6 +91,7 @@ import { ClaimFulfillmentController } from './controller/claim/claim-fulfillment
 import { ClaimAdditionalCostController } from './controller/claim/claim-additional-cost.controller';
 import { ClaimMasterController } from './controller/claim/claim-master.controller';
 import { ClaimReportController } from './controller/claim/claim-report.controller';
+import { ClaimAdvanceService } from './service/claim/claim-advance.service';
 import { ClaimService } from './service/claim/claim.service';
 import { ClaimStockService } from './service/claim/claim-stock.service';
 import { ClaimVendorShipmentService } from './service/claim/claim-vendor-shipment.service';
@@ -380,6 +381,7 @@ import { DocumentTemplateRendererService } from './service/document-template-ren
     PurchaseInvoiceService,
     PurchaseReturnService,
     ClaimService,
+    ClaimAdvanceService,
     ClaimStockService,
     ClaimVendorShipmentService,
     ClaimVendorReceiptService,

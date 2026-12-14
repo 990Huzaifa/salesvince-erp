@@ -169,6 +169,7 @@ export class ClaimReportService {
         c."claimDate",
         c."sourceType",
         c.status,
+        c."advanceFlag" AS "advanceFlag",
         party.name AS "partyName",
         vendor.name AS "vendorName",
         ci.id AS "claimItemId",
@@ -186,17 +187,19 @@ export class ClaimReportService {
         ci."qtyReceived"::int AS received,
         ci."qtyRejected"::int AS rejected,
         ci."qtyGiven"::int AS given,
+        ci."qtyIssuedFromStock"::int AS "issuedFromStock",
+        ci."qtyRestocked"::int AS "restocked",
         GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")::int AS "toSend",
         GREATEST(0, ci."qtySent" - ci."qtyReceived" - ci."qtyRejected")::int AS "atVendor",
-        GREATEST(0, ci."qtyReceived" - ci."qtyGiven")::int AS "readyToGive",
+        GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))::int AS "readyToGive",
         (
           GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")
-          + GREATEST(0, ci."qtyReceived" - ci."qtyGiven")
+          + GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))
         )::int AS "inMyWarehouse",
         (
           GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")
           + GREATEST(0, ci."qtySent" - ci."qtyReceived" - ci."qtyRejected")
-          + GREATEST(0, ci."qtyReceived" - ci."qtyGiven")
+          + GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))
         )::int AS "balanceToGive"
       FROM claim_items ci
       INNER JOIN claims c ON c.id = ci."claimId"
@@ -219,7 +222,7 @@ export class ClaimReportService {
         AND (
           GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")
           + GREATEST(0, ci."qtySent" - ci."qtyReceived" - ci."qtyRejected")
-          + GREATEST(0, ci."qtyReceived" - ci."qtyGiven")
+          + GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))
         ) > 0
       ORDER BY c."claimDate" DESC, c."claimNumber", p.name
       LIMIT $10 OFFSET $11
@@ -245,11 +248,11 @@ export class ClaimReportService {
         COUNT(*)::int AS total,
         COALESCE(SUM(GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")), 0)::int AS "toSend",
         COALESCE(SUM(GREATEST(0, ci."qtySent" - ci."qtyReceived" - ci."qtyRejected")), 0)::int AS "atVendor",
-        COALESCE(SUM(GREATEST(0, ci."qtyReceived" - ci."qtyGiven")), 0)::int AS "readyToGive",
+        COALESCE(SUM(GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))), 0)::int AS "readyToGive",
         COALESCE(SUM(
           GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")
           + GREATEST(0, ci."qtySent" - ci."qtyReceived" - ci."qtyRejected")
-          + GREATEST(0, ci."qtyReceived" - ci."qtyGiven")
+          + GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))
         ), 0)::int AS "balanceToGive"
       FROM claim_items ci
       INNER JOIN claims c ON c.id = ci."claimId"
@@ -265,7 +268,7 @@ export class ClaimReportService {
         AND (
           GREATEST(0, ci."claimedQuantity" - ci."qtyDiscarded" - ci."qtySent")
           + GREATEST(0, ci."qtySent" - ci."qtyReceived" - ci."qtyRejected")
-          + GREATEST(0, ci."qtyReceived" - ci."qtyGiven")
+          + GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))
         ) > 0
       `,
       [
@@ -363,7 +366,7 @@ export class ClaimReportService {
         c.status,
         c."sourceType",
         party.name AS "partyName",
-        COALESCE(SUM(GREATEST(0, ci."qtyReceived" - ci."qtyGiven")), 0)::int AS "readyToGiveQty",
+        COALESCE(SUM(GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))), 0)::int AS "readyToGiveQty",
         (
           SELECT MAX(r."receiptDate")
           FROM claim_vendor_receipts r
@@ -385,7 +388,7 @@ export class ClaimReportService {
       WHERE c."businessId" = $1::uuid
         AND c.status NOT IN ('DRAFT', 'CLOSED')
       GROUP BY c.id, party.name
-      HAVING SUM(GREATEST(0, ci."qtyReceived" - ci."qtyGiven")) > 0
+      HAVING SUM(GREATEST(0, ci."qtyReceived" - GREATEST(ci."qtyGiven", COALESCE(ci."qtyIssuedFromStock", 0)))) > 0
         AND (
           CURRENT_DATE - COALESCE(
             (

@@ -20,6 +20,10 @@ export enum ReferenceType {
     ADJUSTMENT = 'ADJUSTMENT',
     MERGE = 'MERGE',
     OPENING = 'OPENING',
+    /** Customer claim replacement issued from sellable warehouse stock. */
+    CLAIM_ADVANCE = 'CLAIM_ADVANCE',
+    /** Vendor claim return posted into sellable warehouse stock. */
+    CLAIM_VENDOR_RESTOCK = 'CLAIM_VENDOR_RESTOCK',
 }
 
 

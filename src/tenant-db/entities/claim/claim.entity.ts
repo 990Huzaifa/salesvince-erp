@@ -41,6 +41,20 @@ export enum ClaimStatus {
   CLOSED = 'CLOSED',
 }
 
+/**
+ * Warehouse-stock advance path for CUSTOMER claims.
+ * NONE = wait for vendor, then deliver.
+ * ISSUED_FROM_STOCK = customer already received sellable stock; vendor return still open.
+ * RESTOCKED = vendor goods posted back into warehouse inventory; claim closed.
+ * VENDOR_SHORT = customer was issued from stock, but vendor did not return the full qty.
+ */
+export enum ClaimAdvanceFlag {
+  NONE = 'NONE',
+  ISSUED_FROM_STOCK = 'ISSUED_FROM_STOCK',
+  RESTOCKED = 'RESTOCKED',
+  VENDOR_SHORT = 'VENDOR_SHORT',
+}
+
 export enum ClaimItemUnitOutcome {
   PENDING = 'PENDING',
   VENDOR_ACCEPTED = 'VENDOR_ACCEPTED',
@@ -134,6 +148,14 @@ export class Claim {
     default: ClaimStatus.DRAFT,
   })
   status: ClaimStatus;
+
+  @Column({
+    type: 'enum',
+    enum: ClaimAdvanceFlag,
+    enumName: 'claims_advanceflag_enum',
+    default: ClaimAdvanceFlag.NONE,
+  })
+  advanceFlag: ClaimAdvanceFlag;
 
   @Column({ type: 'boolean', nullable: true })
   isValid: boolean | null;
@@ -252,6 +274,14 @@ export class ClaimItem {
   /** Delivered to customer or returned to location. */
   @Column({ type: 'int', default: 0 })
   qtyGiven: number;
+
+  /** Given to the customer from ERP warehouse stock before the vendor return. */
+  @Column({ type: 'int', default: 0 })
+  qtyIssuedFromStock: number;
+
+  /** Vendor-accepted qty posted back into ERP warehouse stock. */
+  @Column({ type: 'int', default: 0 })
+  qtyRestocked: number;
 
   @Column({
     type: 'enum',

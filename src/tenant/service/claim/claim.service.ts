@@ -7,6 +7,7 @@ import {
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import {
   Claim,
+  ClaimAdvanceFlag,
   ClaimDiscardType,
   ClaimItem,
   ClaimItemUnitOutcome,
@@ -31,6 +32,7 @@ import { UpdateClaimDto } from '../../dto/claim/update-claim.dto';
 import { ValidateClaimDto } from '../../dto/claim/validate-claim.dto';
 import { ClaimFulfillmentType } from 'src/tenant-db/entities/claim/claim-fulfillments.entity';
 import { ActivityLogService } from '../activity-log.service';
+import { ClaimAdvanceService } from './claim-advance.service';
 import { ClaimDiscardService } from './claim-discard.service';
 import { ClaimFulfillmentService } from './claim-fulfillment.service';
 import { ClaimStockService } from './claim-stock.service';
@@ -49,6 +51,7 @@ export class ClaimService {
     private readonly claimVendorReceiptService: ClaimVendorReceiptService,
     private readonly claimDiscardService: ClaimDiscardService,
     private readonly claimFulfillmentService: ClaimFulfillmentService,
+    private readonly claimAdvanceService: ClaimAdvanceService,
   ) {}
 
   private assertBusinessId(businessId?: string): string {
@@ -594,6 +597,7 @@ export class ClaimService {
       search?: string;
       status?: ClaimStatus;
       sourceType?: ClaimSourceType;
+      advanceFlag?: ClaimAdvanceFlag;
     },
     actorUserId: string,
   ) {
@@ -620,6 +624,14 @@ export class ClaimService {
     if (query.sourceType) {
       qb.andWhere('claim.sourceType = :sourceType', {
         sourceType: query.sourceType,
+      });
+    }
+    if (query.advanceFlag) {
+      if (!Object.values(ClaimAdvanceFlag).includes(query.advanceFlag)) {
+        throw new BadRequestException('Invalid advanceFlag');
+      }
+      qb.andWhere('claim.advanceFlag = :advanceFlag', {
+        advanceFlag: query.advanceFlag,
       });
     }
     if (query.search?.trim()) {
@@ -1073,6 +1085,32 @@ export class ClaimService {
     );
   }
 
+  /**
+   * After the claim is at the vendor, give the customer sellable warehouse
+   * stock instead of waiting. Vendor receipt later restocks that warehouse.
+   */
+  async issueFromWarehouseStock(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    id: string,
+    notes: string | null | undefined,
+    actorUserId: string,
+  ) {
+    await this.claimAdvanceService.issueFromWarehouseStock(
+      tenantDb,
+      businessId,
+      id,
+      actorUserId,
+      notes,
+    );
+    const claim = await this.loadClaimOrFail(
+      tenantDb,
+      this.assertBusinessId(businessId),
+      id,
+    );
+    return { data: this.mapClaim(claim) };
+  }
+
   /** Vendor accepted → deliver to customer (CUSTOMER source) */
   async deliverToCustomer(
     tenantDb: DataSource,
@@ -1086,6 +1124,11 @@ export class ClaimService {
       scopedBusinessId,
       id,
     );
+    if (claim.advanceFlag !== ClaimAdvanceFlag.NONE) {
+      throw new BadRequestException(
+        'Customer was already issued from warehouse stock. Vendor receipt restocks inventory instead of a second delivery.',
+      );
+    }
     const items = (claim.items ?? [])
       .map((item) => {
         const { readyToGive } = balancesOf(item);

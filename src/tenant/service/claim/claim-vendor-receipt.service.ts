@@ -7,6 +7,7 @@ import {
 import { DataSource, EntityManager } from 'typeorm';
 import {
   Claim,
+  ClaimAdvanceFlag,
   ClaimItemUnitOutcome,
 } from 'src/tenant-db/entities/claim/claim.entity';
 import {
@@ -15,7 +16,10 @@ import {
   ClaimVendorReceiptItem,
 } from 'src/tenant-db/entities/claim/claim-vendor-receipts.entity';
 import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
+import { ProductPricing, ProductPricingType } from 'src/tenant-db/entities/product.entity';
+import { Batch, ReferenceType } from 'src/tenant-db/entities/stock.entity';
 import { Warehouse } from 'src/tenant-db/entities/warehouse.entity';
+import { StockService } from '../stock.service';
 import { CancelClaimDocDto } from '../../dto/claim/cancel-claim-doc.dto';
 import { CreateClaimVendorReceiptDto } from '../../dto/claim/create-claim-vendor-receipt.dto';
 import { ActivityLogService } from '../activity-log.service';
@@ -31,7 +35,10 @@ import {
 
 @Injectable()
 export class ClaimVendorReceiptService {
-  constructor(private readonly activityLogService: ActivityLogService) {}
+  constructor(
+    private readonly activityLogService: ActivityLogService,
+    private readonly stockService: StockService,
+  ) {}
 
   private async loadClaim(
     manager: EntityManager,
@@ -191,6 +198,21 @@ export class ClaimVendorReceiptService {
           qtyRejected: rejected,
         });
 
+        if (
+          accepted > 0 &&
+          claim.advanceFlag !== ClaimAdvanceFlag.NONE
+        ) {
+          await this.restockAcceptedLine(manager, scoped, {
+            claimItemId: item.id,
+            vendorId: dto.vendorId,
+            warehouseId: item.warehouseId,
+            productId: item.productId,
+            uomId: item.uomId,
+            quantity: accepted,
+            receiptDate: new Date(dto.receiptDate || new Date()),
+          });
+        }
+
         if (accepted > 0 && rejected === 0) {
           await setClaimItemOutcome(
             manager,
@@ -291,10 +313,53 @@ export class ClaimVendorReceiptService {
       const items = await manager.getRepository(ClaimVendorReceiptItem).find({
         where: { receiptId: doc.id },
       });
+      const reverseByWarehouse = new Map<
+        string,
+        Array<{ productId: string; uomId: string; quantity: number }>
+      >();
       for (const line of items) {
         await bumpClaimItemQty(manager, line.claimItemId, {
           qtyReceived: -roundQty(line.acceptedQuantity),
           qtyRejected: -roundQty(line.rejectedQuantity),
+        });
+
+        const accepted = roundQty(line.acceptedQuantity);
+        if (accepted <= 0) continue;
+
+        const [row] = await manager.query(
+          `
+          SELECT "qtyRestocked"::int AS "qtyRestocked", "warehouseId"
+          FROM claim_items WHERE "id" = $1::uuid
+          `,
+          [line.claimItemId],
+        );
+        const restocked = Math.min(accepted, roundQty(row?.qtyRestocked));
+        if (restocked <= 0 || !row?.warehouseId) continue;
+
+        await manager.query(
+          `
+          UPDATE claim_items
+          SET "qtyRestocked" = "qtyRestocked" - $1::int,
+              "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "id" = $2::uuid
+          `,
+          [restocked, line.claimItemId],
+        );
+        const group = reverseByWarehouse.get(row.warehouseId) ?? [];
+        group.push({
+          productId: line.productId,
+          uomId: line.uomId,
+          quantity: restocked,
+        });
+        reverseByWarehouse.set(row.warehouseId, group);
+      }
+
+      for (const [warehouseId, reverseLines] of reverseByWarehouse) {
+        await this.stockService.consumeStockOut(manager, {
+          businessId: scoped,
+          warehouseId,
+          referenceType: ReferenceType.CLAIM_VENDOR_RESTOCK,
+          lines: reverseLines,
         });
       }
       await manager.query(
@@ -325,5 +390,93 @@ export class ClaimVendorReceiptService {
     });
 
     return { data: cancelled };
+  }
+
+  /**
+   * Vendor return on an advance claim replenishes sellable stock.
+   * The customer was already issued, so this qty is not delivered again.
+   */
+  private async restockAcceptedLine(
+    manager: EntityManager,
+    businessId: string,
+    line: {
+      claimItemId: string;
+      vendorId: string;
+      warehouseId: string;
+      productId: string;
+      uomId: string;
+      quantity: number;
+      receiptDate: Date;
+    },
+  ) {
+    const prices = await this.resolveRestockPrices(manager, businessId, line);
+    await this.stockService.receiveStockIn(manager, {
+      businessId,
+      warehouseId: line.warehouseId,
+      vendorId: line.vendorId,
+      referenceType: ReferenceType.CLAIM_VENDOR_RESTOCK,
+      batchDate: line.receiptDate,
+      batchNumberPrefix: 'CLM-RST',
+      lines: [
+        {
+          productId: line.productId,
+          uomId: line.uomId,
+          quantity: line.quantity,
+          purchaseUnitPrice: prices.purchaseUnitPrice,
+          saleUnitPrice: prices.saleUnitPrice,
+        },
+      ],
+    });
+    await manager.query(
+      `
+      UPDATE claim_items
+      SET "qtyRestocked" = "qtyRestocked" + $1::int,
+          "updatedAt" = CURRENT_TIMESTAMP
+      WHERE "id" = $2::uuid
+      `,
+      [line.quantity, line.claimItemId],
+    );
+  }
+
+  private async resolveRestockPrices(
+    manager: EntityManager,
+    businessId: string,
+    line: { warehouseId: string; productId: string; uomId: string },
+  ): Promise<{ purchaseUnitPrice: number; saleUnitPrice: number }> {
+    const batch = await manager
+      .getRepository(Batch)
+      .createQueryBuilder('batch')
+      .where('batch.businessId = :businessId', { businessId })
+      .andWhere('batch.warehouseId = :warehouseId', {
+        warehouseId: line.warehouseId,
+      })
+      .andWhere('batch.productId = :productId', { productId: line.productId })
+      .andWhere('batch.uomId = :uomId', { uomId: line.uomId })
+      .andWhere('batch.deletedAt IS NULL')
+      .orderBy('batch.createdAt', 'DESC')
+      .getOne();
+    if (batch) {
+      return {
+        purchaseUnitPrice: Number(batch.purchaseUnitPrice) || 0,
+        saleUnitPrice: Number(batch.saleUnitPrice) || 0,
+      };
+    }
+
+    const pricing = await manager
+      .getRepository(ProductPricing)
+      .createQueryBuilder('pricing')
+      .innerJoin('pricing.product', 'product')
+      .where('product.businessId = :businessId', { businessId })
+      .andWhere('pricing.productId = :productId', { productId: line.productId })
+      .andWhere('pricing.uomId = :uomId', { uomId: line.uomId })
+      .getOne();
+    const purchase = Number(pricing?.purchaseUnitPrice) || 0;
+    const margin = Number(pricing?.saleUnitMarginAmount) || 0;
+    const marginPct = Number(pricing?.saleUnitMarginPercentage) || 0;
+    const sale =
+      pricing?.pricingType === ProductPricingType.BY_MARGIN
+        ? purchase + (purchase * marginPct) / 100
+        : purchase + margin;
+    return { purchaseUnitPrice: purchase, saleUnitPrice: sale };
   }
 }
