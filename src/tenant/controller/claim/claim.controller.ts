@@ -83,6 +83,21 @@ export class ClaimController {
     );
   }
 
+  @Get('issue-from-stock/:id/availability')
+  @RequirePermissions('VIEW_CLAIM')
+  checkIssueFromStock(
+    @TenantConnection() tenantDb: DataSource,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    const user = req.user as TenantRequestUser;
+    return this.claimService.checkIssueFromStock(
+      tenantDb,
+      user.businessId,
+      id,
+    );
+  }
+
   @Get(':id')
   @RequirePermissions('VIEW_CLAIM')
   view(

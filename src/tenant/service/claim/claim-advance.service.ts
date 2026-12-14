@@ -23,10 +23,29 @@ import {
 type IssueLine = {
   claimItemId: string;
   warehouseId: string;
+  warehouseName: string;
   productId: string;
-  uomId: string;
   productName: string;
+  productFlavourId: string | null;
+  flavourName: string | null;
+  uomId: string;
+  uomName: string;
   quantity: number;
+};
+
+export type IssueStockAvailabilityLine = {
+  claimItemId: string;
+  warehouseId: string;
+  warehouseName: string;
+  productId: string;
+  productName: string;
+  productFlavourId: string | null;
+  flavourName: string | null;
+  uomId: string;
+  uomName: string;
+  needed: number;
+  available: number;
+  covered: boolean;
 };
 
 @Injectable()
@@ -35,6 +54,56 @@ export class ClaimAdvanceService {
     private readonly activityLogService: ActivityLogService,
     private readonly stockService: StockService,
   ) {}
+
+  /**
+   * Read-only check for the issue-from-stock button.
+   * Does not move stock. `canIssue` is true only when the claim is eligible
+   * and every line's warehouse has enough available qty.
+   */
+  async checkAvailability(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    claimId: string,
+  ) {
+    const scoped = assertBusinessId(businessId);
+    const claim = await this.loadClaim(tenantDb.manager, scoped, claimId);
+    const blocked = this.eligibilityReason(claim);
+    if (blocked) {
+      return {
+        claimId: claim.id,
+        claimNumber: claim.claimNumber,
+        canIssue: false,
+        reason: blocked,
+        lines: [] as IssueStockAvailabilityLine[],
+      };
+    }
+
+    let lines: IssueLine[];
+    try {
+      lines = this.linesToIssue(claim);
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        return {
+          claimId: claim.id,
+          claimNumber: claim.claimNumber,
+          canIssue: false,
+          reason: this.exceptionMessage(error),
+          lines: [] as IssueStockAvailabilityLine[],
+        };
+      }
+      throw error;
+    }
+
+    const coverage = await this.stockCoverage(tenantDb.manager, scoped, lines);
+    const canIssue = coverage.every((line) => line.covered);
+    return {
+      claimId: claim.id,
+      claimNumber: claim.claimNumber,
+      canIssue,
+      reason: canIssue ? null : 'Warehouse stock does not cover this claim',
+      lines: coverage,
+    };
+  }
 
   /**
    * Hand the customer sellable warehouse stock now.
@@ -62,7 +131,35 @@ export class ClaimAdvanceService {
       this.assertCanIssue(claim);
 
       const lines = this.linesToIssue(claim);
-      await this.assertStockCovers(manager, scoped, lines);
+      const coverage = await this.stockCoverage(manager, scoped, lines);
+      const shortages = new Map<
+        string,
+        { productName: string; available: number; needed: number }
+      >();
+      for (const line of coverage) {
+        if (line.covered) continue;
+        const key = `${line.warehouseId}|${line.productId}|${line.uomId}`;
+        const current = shortages.get(key);
+        if (current) {
+          current.needed += line.needed;
+        } else {
+          shortages.set(key, {
+            productName: line.productName,
+            available: line.available,
+            needed: line.needed,
+          });
+        }
+      }
+      if (shortages.size) {
+        throw new BadRequestException(
+          `Warehouse stock does not cover this claim. ${[...shortages.values()]
+            .map(
+              (line) =>
+                `${line.productName}: available ${line.available}, needed ${line.needed}`,
+            )
+            .join('; ')}`,
+        );
+      }
 
       const byWarehouse = new Map<string, IssueLine[]>();
       for (const line of lines) {
@@ -132,21 +229,35 @@ export class ClaimAdvanceService {
   }
 
   private assertCanIssue(claim: Claim) {
+    const reason = this.eligibilityReason(claim);
+    if (reason) {
+      throw new BadRequestException(reason);
+    }
+  }
+
+  private eligibilityReason(claim: Claim): string | null {
     if (claim.sourceType !== ClaimSourceType.CUSTOMER) {
-      throw new BadRequestException(
-        'Issue from warehouse stock is only for customer claims',
-      );
+      return 'Issue from warehouse stock is only for customer claims';
     }
     if (claim.advanceFlag !== ClaimAdvanceFlag.NONE) {
-      throw new BadRequestException(
-        'This claim was already issued from warehouse stock',
-      );
+      return 'This claim was already issued from warehouse stock';
     }
     if (claim.status !== ClaimStatus.SENT_TO_VENDOR) {
-      throw new BadRequestException(
-        'Issue from warehouse stock only after the claim is sent to the vendor',
-      );
+      return 'Issue from warehouse stock only after the claim is sent to the vendor';
     }
+    return null;
+  }
+
+  private exceptionMessage(error: BadRequestException): string {
+    const response = error.getResponse();
+    if (typeof response === 'string') {
+      return response;
+    }
+    const message = (response as { message?: string | string[] }).message;
+    if (Array.isArray(message)) {
+      return message.join(', ');
+    }
+    return message || error.message;
   }
 
   private linesToIssue(claim: Claim): IssueLine[] {
@@ -175,9 +286,13 @@ export class ClaimAdvanceService {
       lines.push({
         claimItemId: item.id,
         warehouseId: item.warehouseId,
+        warehouseName: item.warehouse?.name ?? item.warehouseId,
         productId: item.productId,
-        uomId: item.uomId,
         productName: item.product?.name ?? item.productId,
+        productFlavourId: item.productFlavourId,
+        flavourName: item.productFlavour?.flavour?.name ?? null,
+        uomId: item.uomId,
+        uomName: item.uom?.name ?? item.uomId,
         quantity: balances.atVendor,
       });
     }
@@ -191,47 +306,52 @@ export class ClaimAdvanceService {
     return lines;
   }
 
-  private async assertStockCovers(
+  private stockKey(line: IssueLine): string {
+    return `${line.warehouseId}|${line.productId}|${line.uomId}`;
+  }
+
+  /**
+   * Lines that share a warehouse + product + UOM share one available qty.
+   * `covered` is false for every line in that group when the sum exceeds stock.
+   */
+  private async stockCoverage(
     manager: EntityManager,
     businessId: string,
     lines: IssueLine[],
-  ) {
-    const groups = new Map<
-      string,
-      { warehouseId: string; productId: string; uomId: string; productName: string; quantity: number }
-    >();
+  ): Promise<IssueStockAvailabilityLine[]> {
+    const neededByKey = new Map<string, number>();
+    const availableByKey = new Map<string, number>();
 
     for (const line of lines) {
-      const key = `${line.warehouseId}|${line.productId}|${line.uomId}`;
-      const existing = groups.get(key);
-      if (existing) {
-        existing.quantity += line.quantity;
-      } else {
-        groups.set(key, {
-          warehouseId: line.warehouseId,
-          productId: line.productId,
-          uomId: line.uomId,
-          productName: line.productName,
-          quantity: line.quantity,
-        });
-      }
-    }
-
-    const shortages: string[] = [];
-    for (const group of groups.values()) {
-      const available = await this.availableQty(manager, businessId, group);
-      if (available < group.quantity) {
-        shortages.push(
-          `${group.productName}: available ${available}, needed ${group.quantity}`,
+      const key = this.stockKey(line);
+      neededByKey.set(key, (neededByKey.get(key) ?? 0) + line.quantity);
+      if (!availableByKey.has(key)) {
+        availableByKey.set(
+          key,
+          await this.availableQty(manager, businessId, line),
         );
       }
     }
 
-    if (shortages.length) {
-      throw new BadRequestException(
-        `Warehouse stock does not cover this claim. ${shortages.join('; ')}`,
-      );
-    }
+    return lines.map((line) => {
+      const key = this.stockKey(line);
+      const available = availableByKey.get(key) ?? 0;
+      const groupNeeded = neededByKey.get(key) ?? line.quantity;
+      return {
+        claimItemId: line.claimItemId,
+        warehouseId: line.warehouseId,
+        warehouseName: line.warehouseName,
+        productId: line.productId,
+        productName: line.productName,
+        productFlavourId: line.productFlavourId,
+        flavourName: line.flavourName,
+        uomId: line.uomId,
+        uomName: line.uomName,
+        needed: line.quantity,
+        available,
+        covered: available >= groupNeeded,
+      };
+    });
   }
 
   private async availableQty(
@@ -264,6 +384,10 @@ export class ClaimAdvanceService {
       .createQueryBuilder('claim')
       .leftJoinAndSelect('claim.items', 'items')
       .leftJoinAndSelect('items.product', 'product')
+      .leftJoinAndSelect('items.productFlavour', 'productFlavour')
+      .leftJoinAndSelect('productFlavour.flavour', 'flavour')
+      .leftJoinAndSelect('items.uom', 'uom')
+      .leftJoinAndSelect('items.warehouse', 'warehouse')
       .where('claim.id = :claimId', { claimId })
       .andWhere('claim.businessId = :businessId', { businessId })
       .getOne();

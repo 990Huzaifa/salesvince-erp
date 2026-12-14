@@ -1089,6 +1089,19 @@ export class ClaimService {
    * After the claim is at the vendor, give the customer sellable warehouse
    * stock instead of waiting. Vendor receipt later restocks that warehouse.
    */
+  async checkIssueFromStock(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    id: string,
+  ) {
+    const data = await this.claimAdvanceService.checkAvailability(
+      tenantDb,
+      businessId,
+      id,
+    );
+    return { data };
+  }
+
   async issueFromWarehouseStock(
     tenantDb: DataSource,
     businessId: string | undefined,
