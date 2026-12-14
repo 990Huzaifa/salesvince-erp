@@ -6,22 +6,35 @@ import {
   IsUUID,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateClaimItemDto {
+  /** When claim is by invoice — links this line to a sale invoice item. */
+  @IsOptional()
   @IsUUID()
-  productId: string;
+  saleInvoiceItemId?: string;
+
+  /** Required for manual claims; optional when saleInvoiceItemId is set (filled from invoice). */
+  @ValidateIf((dto: CreateClaimItemDto) => !dto.saleInvoiceItemId)
+  @IsUUID()
+  productId?: string;
 
   @IsOptional()
   @IsUUID()
-  @IsInt()
   productFlavourId?: string | null;
 
+  @ValidateIf((dto: CreateClaimItemDto) => !dto.saleInvoiceItemId)
   @IsUUID()
-  uomId: string;
+  uomId?: string;
 
+  /**
+   * Required for manual claims.
+   * For invoice lines: optional if invoice item already has warehouseId.
+   */
+  @ValidateIf((dto: CreateClaimItemDto) => !dto.saleInvoiceItemId)
   @IsUUID()
-  warehouseId: string;
+  warehouseId?: string;
 
   @Type(() => Number)
   @IsInt()

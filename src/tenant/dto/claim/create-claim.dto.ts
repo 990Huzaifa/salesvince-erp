@@ -36,6 +36,17 @@ export class CreateClaimDto {
   @IsUUID()
   warehouseId?: string;
 
+  /**
+   * Optional — CUSTOMER claims only.
+   * Select customer first, then optionally link a sale invoice of that customer.
+   */
+  @IsOptional()
+  @ValidateIf(
+    (dto: CreateClaimDto) => dto.sourceType === ClaimSourceType.CUSTOMER,
+  )
+  @IsUUID()
+  saleInvoiceId?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(4000)

@@ -15,6 +15,11 @@ import {
 } from 'src/tenant-db/entities/claim/claim.entity';
 import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
 import { Product, ProductFlavour, Uom } from 'src/tenant-db/entities/product.entity';
+import {
+  SaleInvoice,
+  SaleInvoiceItem,
+} from 'src/tenant-db/entities/sale-invoice.entity';
+import { isProductSaleItem } from 'src/tenant-db/entities/sale-item-type';
 import { Warehouse } from 'src/tenant-db/entities/warehouse.entity';
 import { CreateClaimDto } from '../../dto/claim/create-claim.dto';
 import { CreateClaimItemDto } from '../../dto/claim/create-claim-item.dto';
@@ -121,46 +126,229 @@ export class ClaimService {
     return vendor;
   }
 
-  private async validateLineMasters(
+  private async assertSaleInvoiceForCustomer(
+    manager: EntityManager,
+    businessId: string,
+    partyId: string,
+    saleInvoiceId: string,
+  ): Promise<SaleInvoice> {
+    const invoice = await manager.getRepository(SaleInvoice).findOne({
+      where: {
+        id: saleInvoiceId,
+        businessId,
+        deletedAt: IsNull(),
+      },
+    });
+    if (!invoice) {
+      throw new NotFoundException('Sale invoice not found');
+    }
+    if (invoice.customerId !== partyId) {
+      throw new BadRequestException(
+        'Sale invoice does not belong to the selected customer',
+      );
+    }
+    return invoice;
+  }
+
+  private async alreadyClaimedQtyForInvoiceItem(
+    manager: EntityManager,
+    saleInvoiceItemId: string,
+    excludeClaimId?: string,
+  ): Promise<number> {
+    const params: unknown[] = [saleInvoiceItemId];
+    let excludeSql = '';
+    if (excludeClaimId) {
+      params.push(excludeClaimId);
+      excludeSql = `AND ci."claimId" <> $${params.length}::uuid`;
+    }
+
+    const rows = await manager.query(
+      `
+      SELECT COALESCE(SUM(ci."claimedQuantity"), 0)::int AS qty
+      FROM claim_items ci
+      INNER JOIN claims c ON c.id = ci."claimId"
+      WHERE ci."saleInvoiceItemId" = $1::uuid
+        AND c.status <> 'INVALID_DISCARDED'
+        ${excludeSql}
+      `,
+      params,
+    );
+    return Number(rows?.[0]?.qty ?? 0);
+  }
+
+  /**
+   * Resolves claim lines. When saleInvoiceId is set, lines may reference
+   * saleInvoiceItemId (product lines only) and qty is capped by invoice remainder.
+   */
+  private async resolveClaimLines(
     manager: EntityManager,
     businessId: string,
     items: CreateClaimItemDto[],
-  ) {
+    options: {
+      saleInvoiceId: string | null;
+      excludeClaimId?: string;
+    },
+  ): Promise<
+    Array<{
+      productId: string;
+      productFlavourId: string | null;
+      uomId: string;
+      warehouseId: string;
+      claimedQuantity: number;
+      saleInvoiceItemId: string | null;
+      notes: string | null;
+      proofImage: string | null;
+    }>
+  > {
+    const saleInvoiceId = options.saleInvoiceId;
+    const hasAnyInvoiceLine = items.some((line) => Boolean(line.saleInvoiceItemId));
+
+    if (hasAnyInvoiceLine && !saleInvoiceId) {
+      throw new BadRequestException(
+        'saleInvoiceId is required when claim items reference saleInvoiceItemId',
+      );
+    }
+
+    const resolved: Array<{
+      productId: string;
+      productFlavourId: string | null;
+      uomId: string;
+      warehouseId: string;
+      claimedQuantity: number;
+      saleInvoiceItemId: string | null;
+      notes: string | null;
+      proofImage: string | null;
+    }> = [];
+
     for (const line of items) {
+      let productId = line.productId ?? '';
+      let productFlavourId =
+        line.productFlavourId != null ? String(line.productFlavourId) : null;
+      let uomId = line.uomId ?? '';
+      let warehouseId = line.warehouseId ?? '';
+      let saleInvoiceItemId: string | null = line.saleInvoiceItemId ?? null;
+
+      if (saleInvoiceItemId) {
+        const invoiceItem = await manager
+          .getRepository(SaleInvoiceItem)
+          .findOne({
+            where: {
+              id: saleInvoiceItemId,
+              deletedAt: IsNull(),
+            },
+          });
+        if (!invoiceItem) {
+          throw new NotFoundException(
+            `Sale invoice item not found: ${saleInvoiceItemId}`,
+          );
+        }
+        if (invoiceItem.saleInvoiceId !== saleInvoiceId) {
+          throw new BadRequestException(
+            'Sale invoice item does not belong to the selected invoice',
+          );
+        }
+        if (!isProductSaleItem(invoiceItem) || !invoiceItem.productId) {
+          throw new BadRequestException(
+            'Only product lines on the sale invoice can be claimed',
+          );
+        }
+        if (!invoiceItem.uomId) {
+          throw new BadRequestException(
+            `Sale invoice item ${saleInvoiceItemId} has no UOM`,
+          );
+        }
+
+        productId = invoiceItem.productId;
+        uomId = invoiceItem.uomId;
+        productFlavourId = invoiceItem.productFlavourId
+          ? String(invoiceItem.productFlavourId)
+          : null;
+        if (invoiceItem.warehouseId) {
+          warehouseId = invoiceItem.warehouseId;
+        } else if (!line.warehouseId) {
+          throw new BadRequestException(
+            `warehouseId is required for invoice item ${saleInvoiceItemId}`,
+          );
+        } else {
+          warehouseId = line.warehouseId;
+        }
+
+        if (line.productId && line.productId !== productId) {
+          throw new BadRequestException(
+            'productId does not match the selected sale invoice item',
+          );
+        }
+        if (line.uomId && line.uomId !== uomId) {
+          throw new BadRequestException(
+            'uomId does not match the selected sale invoice item',
+          );
+        }
+
+        const alreadyClaimed = await this.alreadyClaimedQtyForInvoiceItem(
+          manager,
+          saleInvoiceItemId,
+          options.excludeClaimId,
+        );
+        const remaining =
+          Number(invoiceItem.quantity) - alreadyClaimed;
+        if (line.claimedQuantity > remaining) {
+          throw new BadRequestException(
+            `Claimed quantity ${line.claimedQuantity} exceeds remaining invoice qty ${Math.max(0, remaining)} for item ${saleInvoiceItemId}`,
+          );
+        }
+      } else if (!productId || !uomId || !warehouseId) {
+        throw new BadRequestException(
+          'productId, uomId and warehouseId are required when saleInvoiceItemId is not set',
+        );
+      }
+
       const product = await manager.getRepository(Product).findOne({
         where: {
-          id: line.productId,
+          id: productId,
           businessId,
           isDelete: false,
         },
       });
       if (!product) {
-        throw new NotFoundException(`Product not found: ${line.productId}`);
+        throw new NotFoundException(`Product not found: ${productId}`);
       }
 
       const uom = await manager.getRepository(Uom).findOne({
-        where: { id: line.uomId, businessId },
+        where: { id: uomId, businessId },
       });
       if (!uom) {
-        throw new NotFoundException(`UOM not found: ${line.uomId}`);
+        throw new NotFoundException(`UOM not found: ${uomId}`);
       }
 
-      await this.assertWarehouse(manager, businessId, line.warehouseId);
+      await this.assertWarehouse(manager, businessId, warehouseId);
 
-      if (line.productFlavourId != null) {
+      if (productFlavourId != null) {
         const flavour = await manager.getRepository(ProductFlavour).findOne({
           where: {
-            id: String(line.productFlavourId),
-            productId: line.productId,
+            id: productFlavourId,
+            productId,
           },
         });
         if (!flavour) {
           throw new NotFoundException(
-            `Product flavour not found: ${line.productFlavourId}`,
+            `Product flavour not found: ${productFlavourId}`,
           );
         }
       }
+
+      resolved.push({
+        productId,
+        productFlavourId,
+        uomId,
+        warehouseId,
+        claimedQuantity: line.claimedQuantity,
+        saleInvoiceItemId,
+        notes: line.notes?.trim() || null,
+        proofImage: line.proofImage?.trim() || null,
+      });
     }
+
+    return resolved;
   }
 
   private mapClaim(claim: Claim) {
@@ -182,6 +370,7 @@ export class ClaimService {
       notes: string | null;
       partyId: string | null;
       warehouseId: string | null;
+      saleInvoiceId: string | null;
       claimDate: Date;
       closedAt: Date | null;
     }>,
@@ -202,6 +391,9 @@ export class ClaimService {
     if (patch.notes !== undefined) add('notes', patch.notes);
     if (patch.partyId !== undefined) add('partyId', patch.partyId);
     if (patch.warehouseId !== undefined) add('warehouseId', patch.warehouseId);
+    if (patch.saleInvoiceId !== undefined) {
+      add('saleInvoiceId', patch.saleInvoiceId);
+    }
     if (patch.claimDate !== undefined) add('claimDate', patch.claimDate);
     if (patch.closedAt !== undefined) add('closedAt', patch.closedAt);
 
@@ -227,6 +419,7 @@ export class ClaimService {
       .leftJoinAndSelect('claim.party', 'party')
       .leftJoinAndSelect('claim.warehouse', 'warehouse')
       .leftJoinAndSelect('claim.vendor', 'vendor')
+      .leftJoinAndSelect('claim.saleInvoice', 'saleInvoice')
       .leftJoinAndSelect('claim.createdByUser', 'createdByUser')
       .leftJoinAndSelect('claim.items', 'items')
       .leftJoinAndSelect('items.product', 'itemProduct')
@@ -234,6 +427,7 @@ export class ClaimService {
       .leftJoinAndSelect('itemProductFlavour.flavour', 'itemFlavour')
       .leftJoinAndSelect('items.uom', 'itemUom')
       .leftJoinAndSelect('items.warehouse', 'itemWarehouse')
+      .leftJoinAndSelect('items.saleInvoiceItem', 'itemSaleInvoiceItem')
       .leftJoinAndSelect('items.batches', 'itemBatches')
       .leftJoinAndSelect('claim.batches', 'batches')
       .where('claim.id = :id', { id })
@@ -261,14 +455,39 @@ export class ClaimService {
         'warehouseId is required for OWN_LOCATION claims',
       );
     }
+    if (
+      dto.saleInvoiceId &&
+      dto.sourceType !== ClaimSourceType.CUSTOMER
+    ) {
+      throw new BadRequestException(
+        'saleInvoiceId is only allowed for CUSTOMER claims',
+      );
+    }
 
     const created = await tenantDb.transaction(async (manager) => {
+      let saleInvoiceId: string | null = null;
+
       if (dto.sourceType === ClaimSourceType.CUSTOMER) {
         await this.assertCustomer(manager, scopedBusinessId, dto.partyId!);
+        if (dto.saleInvoiceId) {
+          await this.assertSaleInvoiceForCustomer(
+            manager,
+            scopedBusinessId,
+            dto.partyId!,
+            dto.saleInvoiceId,
+          );
+          saleInvoiceId = dto.saleInvoiceId;
+        }
       } else {
         await this.assertWarehouse(manager, scopedBusinessId, dto.warehouseId!);
       }
-      await this.validateLineMasters(manager, scopedBusinessId, dto.items);
+
+      const lines = await this.resolveClaimLines(
+        manager,
+        scopedBusinessId,
+        dto.items,
+        { saleInvoiceId },
+      );
 
       const claimNumber =
         dto.claimNumber?.trim() || (await this.generateClaimNumber(manager));
@@ -286,12 +505,12 @@ export class ClaimService {
           `
           INSERT INTO claims (
             "businessId", "claimNumber", "claimDate", "sourceType",
-            "partyId", "warehouseId", "vendorId", "status",
+            "partyId", "warehouseId", "vendorId", "saleInvoiceId", "status",
             "isValid", "invalidReason", "notes", "createdBy", "closedAt"
           ) VALUES (
             $1::uuid, $2, $3::date, $4::claims_sourcetype_enum,
-            $5::uuid, $6::uuid, NULL, $7::claims_status_enum,
-            NULL, NULL, $8, $9::uuid, NULL
+            $5::uuid, $6::uuid, NULL, $7::uuid, $8::claims_status_enum,
+            NULL, NULL, $9, $10::uuid, NULL
           )
           RETURNING "id"
           `,
@@ -304,6 +523,7 @@ export class ClaimService {
             dto.sourceType === ClaimSourceType.OWN_LOCATION
               ? dto.warehouseId!
               : null,
+            saleInvoiceId,
             ClaimStatus.DRAFT,
             dto.notes?.trim() || null,
             actorUserId,
@@ -311,30 +531,33 @@ export class ClaimService {
         )
       )[0].id as string;
 
-      for (const line of dto.items) {
+      for (const line of lines) {
         await manager.query(
           `
           INSERT INTO claim_items (
             "claimId", "productId", "productFlavourId", "uomId", "warehouseId",
+            "saleInvoiceItemId",
             "claimedQuantity", "qtyDiscarded", "qtySent", "qtyReceived",
             "qtyRejected", "qtyGiven", "unitOutcome", "discardType", "discardReason",
             "notes", "proofImage"
           ) VALUES (
             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-            $6::int, 0, 0, 0, 0, 0, $7::claim_items_unitoutcome_enum, NULL, NULL,
-            $8, $9
+            $6::uuid,
+            $7::int, 0, 0, 0, 0, 0, $8::claim_items_unitoutcome_enum, NULL, NULL,
+            $9, $10
           )
           `,
           [
             claimId,
             line.productId,
-            line.productFlavourId ?? null,
+            line.productFlavourId,
             line.uomId,
             line.warehouseId,
+            line.saleInvoiceItemId,
             line.claimedQuantity,
             ClaimItemUnitOutcome.PENDING,
-            line.notes?.trim() || null,
-            line.proofImage?.trim() || null,
+            line.notes,
+            line.proofImage,
           ],
         );
       }
@@ -458,9 +681,13 @@ export class ClaimService {
         patch.notes = dto.notes?.trim() || null;
       }
 
+      let partyId = claim.partyId;
+      let saleInvoiceId = claim.saleInvoiceId;
+
       if (claim.sourceType === ClaimSourceType.CUSTOMER && dto.partyId) {
         await this.assertCustomer(manager, scopedBusinessId, dto.partyId);
         patch.partyId = dto.partyId;
+        partyId = dto.partyId;
       }
       if (
         claim.sourceType === ClaimSourceType.OWN_LOCATION &&
@@ -470,40 +697,78 @@ export class ClaimService {
         patch.warehouseId = dto.warehouseId;
       }
 
+      if (dto.saleInvoiceId !== undefined) {
+        if (claim.sourceType !== ClaimSourceType.CUSTOMER) {
+          throw new BadRequestException(
+            'saleInvoiceId is only allowed for CUSTOMER claims',
+          );
+        }
+        if (dto.saleInvoiceId === null) {
+          patch.saleInvoiceId = null;
+          saleInvoiceId = null;
+        } else {
+          const customerId = partyId ?? claim.partyId;
+          if (!customerId) {
+            throw new BadRequestException(
+              'partyId is required before linking a sale invoice',
+            );
+          }
+          await this.assertSaleInvoiceForCustomer(
+            manager,
+            scopedBusinessId,
+            customerId,
+            dto.saleInvoiceId,
+          );
+          patch.saleInvoiceId = dto.saleInvoiceId;
+          saleInvoiceId = dto.saleInvoiceId;
+        }
+      }
+
       if (Object.keys(patch).length) {
         await this.patchClaim(manager, claim.id, patch);
       }
 
       if (dto.items?.length) {
-        await this.validateLineMasters(manager, scopedBusinessId, dto.items);
+        const lines = await this.resolveClaimLines(
+          manager,
+          scopedBusinessId,
+          dto.items,
+          {
+            saleInvoiceId: saleInvoiceId ?? null,
+            excludeClaimId: claim.id,
+          },
+        );
         await manager.query(
           `DELETE FROM claim_items WHERE "claimId" = $1::uuid`,
           [claim.id],
         );
-        for (const line of dto.items) {
+        for (const line of lines) {
           await manager.query(
             `
             INSERT INTO claim_items (
               "claimId", "productId", "productFlavourId", "uomId", "warehouseId",
+              "saleInvoiceItemId",
               "claimedQuantity", "qtyDiscarded", "qtySent", "qtyReceived",
               "qtyRejected", "qtyGiven", "unitOutcome", "discardType", "discardReason",
               "notes", "proofImage"
             ) VALUES (
               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-              $6::int, 0, 0, 0, 0, 0, $7::claim_items_unitoutcome_enum, NULL, NULL,
-              $8, $9
+              $6::uuid,
+              $7::int, 0, 0, 0, 0, 0, $8::claim_items_unitoutcome_enum, NULL, NULL,
+              $9, $10
             )
             `,
             [
               claim.id,
               line.productId,
-              line.productFlavourId ?? null,
+              line.productFlavourId,
               line.uomId,
               line.warehouseId,
+              line.saleInvoiceItemId,
               line.claimedQuantity,
               ClaimItemUnitOutcome.PENDING,
-              line.notes?.trim() || null,
-              line.proofImage?.trim() || null,
+              line.notes,
+              line.proofImage,
             ],
           );
         }

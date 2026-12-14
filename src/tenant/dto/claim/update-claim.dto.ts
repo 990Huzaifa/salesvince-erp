@@ -24,6 +24,11 @@ export class UpdateClaimDto {
   @IsUUID()
   warehouseId?: string | null;
 
+  /** Optional sale invoice (CUSTOMER claims). Pass null to clear. */
+  @IsOptional()
+  @IsUUID()
+  saleInvoiceId?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(4000)

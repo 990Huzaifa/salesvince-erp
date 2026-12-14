@@ -13,6 +13,7 @@ import {
 import { Business } from '../business.entity';
 import { Party } from '../party.entity';
 import { Product, ProductFlavour, Uom } from '../product.entity';
+import { SaleInvoice, SaleInvoiceItem } from '../sale-invoice.entity';
 import { User } from '../user.entity';
 import { Warehouse } from '../warehouse.entity';
 import { ClaimAdditionalCost } from './claim-additional-costs.entity';
@@ -116,6 +117,17 @@ export class Claim {
   @RelationId((claim: Claim) => claim.vendor)
   vendorId: string | null;
 
+  /**
+   * Optional sale invoice for CUSTOMER claims.
+   * Null = manual claim (no invoice); set = claim linked to that invoice.
+   */
+  @ManyToOne(() => SaleInvoice, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'saleInvoiceId' })
+  saleInvoice: SaleInvoice | null;
+
+  @RelationId((claim: Claim) => claim.saleInvoice)
+  saleInvoiceId: string | null;
+
   @Column({
     type: 'enum',
     enum: ClaimStatus,
@@ -212,6 +224,14 @@ export class ClaimItem {
 
   @RelationId((item: ClaimItem) => item.warehouse)
   warehouseId: string;
+
+  /** Optional link to sale invoice line when claim is by invoice. */
+  @ManyToOne(() => SaleInvoiceItem, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'saleInvoiceItemId' })
+  saleInvoiceItem: SaleInvoiceItem | null;
+
+  @RelationId((item: ClaimItem) => item.saleInvoiceItem)
+  saleInvoiceItemId: string | null;
 
   @Column({ type: 'int' })
   claimedQuantity: number;
