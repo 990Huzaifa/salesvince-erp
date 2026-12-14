@@ -352,7 +352,16 @@ export class ClaimService {
   }
 
   private mapClaim(claim: Claim) {
-    return claim;
+    return {
+      ...claim,
+      saleInvoice: claim.saleInvoice
+        ? {
+            id: claim.saleInvoice.id,
+            invoiceNumber: claim.saleInvoice.invoiceNumber,
+            invoiceDate: claim.saleInvoice.invoiceDate,
+          }
+        : null,
+    };
   }
 
   /**
@@ -598,6 +607,7 @@ export class ClaimService {
       .leftJoinAndSelect('claim.party', 'party')
       .leftJoinAndSelect('claim.warehouse', 'warehouse')
       .leftJoinAndSelect('claim.vendor', 'vendor')
+      .leftJoinAndSelect('claim.saleInvoice', 'saleInvoice')
       .where('claim.businessId = :businessId', { businessId: scopedBusinessId })
       .orderBy('claim.claimDate', 'DESC')
       .addOrderBy('claim.createdAt', 'DESC')
@@ -613,9 +623,11 @@ export class ClaimService {
       });
     }
     if (query.search?.trim()) {
-      qb.andWhere('claim.claimNumber ILIKE :search', {
-        search: `%${query.search.trim()}%`,
-      });
+      const search = `%${query.search.trim()}%`;
+      qb.andWhere(
+        '(claim.claimNumber ILIKE :search OR saleInvoice.invoiceNumber ILIKE :search)',
+        { search },
+      );
     }
 
     const [rows, total] = await qb.getManyAndCount();
