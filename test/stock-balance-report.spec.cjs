@@ -133,9 +133,9 @@ test('export rejects missing business/warehouse context and reversed dates', asy
   await assert.rejects(service.list(null, 'business-id', { fromDate: '2026-11-20', toDate: '2026-11-19' }, true), /fromDate cannot be greater/);
 });
 
-function reportService(capture) {
+function reportService(capture, pack = { code: 'classic', name: 'Classic', status: 'ACTIVE', items: [] }) {
   const templateRenderer = new DocumentTemplateRendererService(
-    { findOne: async () => ({ code: 'classic', name: 'Classic', status: 'ACTIVE', items: [] }) },
+    { findOne: async () => pack },
     { resolveForTenant: async () => resolvePrintThemeColors() },
     { getTenantSettingsByTenantId: async () => ({ timezone: 'Asia/Karachi' }) },
   );
@@ -143,6 +143,26 @@ function reportService(capture) {
     { renderHtmlToPdf: async (options) => { capture.push(options); return Buffer.from('%PDF-test'); } },
     { fetchLogoDataUri: async () => null }, templateRenderer, new InventoryBalanceService());
 }
+
+test('saved stock templates print available quantity, including zero, separately from on-hand stock', async () => {
+  const rows = stockRows(2);
+  rows[1].quantityAvailable = '0';
+  rows[1].quantityOnHand = '3';
+  const { connection } = queryDatabase(rows);
+  const captured = [];
+  const service = reportService(captured, {
+    code: 'custom', status: 'ACTIVE',
+    items: [{
+      documentType: 'REPORT', isActive: true, sourceType: 'INLINE',
+      content: '{{#each rows}}<p>{{quantity}} / {{quantityOnHand}}</p>{{/each}}',
+    }],
+  });
+  const query = plainToInstance(GetStockBalanceDto, { scope: 'warehouse', warehouseId: 'warehouse-id' });
+  const report = await service.getStockBalanceReport(connection, 'business-id', query);
+  assert.deepEqual(report.sections[0].rows.map((row) => row.qty), [12, 0]);
+  await service.generateStockBalancePdf(connection, 'business-id', 'user-id', query);
+  assert.match(captured[0].html, /<p>12 \/ 15<\/p><p>0 \/ 3<\/p>/);
+});
 
 test('Classic PDF renders all stock columns and rows using the same report as printing', async () => {
   const { connection } = queryDatabase(stockRows(205));

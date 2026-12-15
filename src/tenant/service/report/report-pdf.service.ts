@@ -57,6 +57,9 @@ export class ReportPdfService {
     const rows = data.data.map((row, index) => ({
       ...row,
       serial: index + 1,
+      // Saved report templates with a single Qty column use available stock.
+      quantity: row.quantityAvailable,
+      qty: row.quantityAvailable,
       updatedAt: row.updatedAt ? formatDocumentDate(row.updatedAt) : '-',
     }));
     const columns: ReportPdfColumn[] = [
