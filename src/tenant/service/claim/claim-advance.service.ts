@@ -242,8 +242,12 @@ export class ClaimAdvanceService {
     if (claim.advanceFlag !== ClaimAdvanceFlag.NONE) {
       return 'This claim was already issued from warehouse stock';
     }
-    if (claim.status !== ClaimStatus.SENT_TO_VENDOR) {
-      return 'Issue from warehouse stock only after the claim is sent to the vendor';
+    if (
+      claim.status !== ClaimStatus.SUBMITTED &&
+      claim.status !== ClaimStatus.VALIDATED &&
+      claim.status !== ClaimStatus.SENT_TO_VENDOR
+    ) {
+      return 'Issue from warehouse stock is available after the claim is submitted';
     }
     return null;
   }
@@ -265,11 +269,6 @@ export class ClaimAdvanceService {
 
     for (const item of claim.items ?? []) {
       const balances = balancesOf(item);
-      if (balances.toSend > 0) {
-        throw new BadRequestException(
-          'Send the full claim to the vendor before issuing from warehouse stock',
-        );
-      }
       if (
         roundQty(item.qtyReceived) > 0 ||
         roundQty(item.qtyRejected) > 0 ||
@@ -280,7 +279,8 @@ export class ClaimAdvanceService {
           'Warehouse stock issue is only available before any vendor receipt or delivery',
         );
       }
-      if (balances.atVendor <= 0) {
+      const quantity = balances.toSend + balances.atVendor;
+      if (quantity <= 0) {
         continue;
       }
       lines.push({
@@ -293,13 +293,13 @@ export class ClaimAdvanceService {
         flavourName: item.productFlavour?.flavour?.name ?? null,
         uomId: item.uomId,
         uomName: item.uom?.name ?? item.uomId,
-        quantity: balances.atVendor,
+        quantity,
       });
     }
 
     if (!lines.length) {
       throw new BadRequestException(
-        'Nothing is at the vendor to replace from warehouse stock',
+        'No claim quantity left to issue from warehouse stock',
       );
     }
 

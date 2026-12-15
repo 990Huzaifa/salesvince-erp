@@ -168,6 +168,12 @@ export async function refreshClaimStatusFromBalances(
   let advanceFlag: ClaimAdvanceFlag | null = null;
   let next: ClaimStatus;
 
+  const [header] = await manager.query(
+    `SELECT "status" FROM claims WHERE "id" = $1::uuid`,
+    [claimId],
+  );
+  const currentStatus = header?.status as ClaimStatus | undefined;
+
   if (anyIssued) {
     const vendorOpen = totalAtVendor > 0 || totalToSend > 0;
     const restockGap = items.some(
@@ -180,8 +186,12 @@ export async function refreshClaimStatusFromBalances(
 
     if (vendorOpen || restockGap) {
       advanceFlag = ClaimAdvanceFlag.ISSUED_FROM_STOCK;
-      if (totalToSend > 0) next = ClaimStatus.VALIDATED;
-      else if (totalAtVendor > 0) next = ClaimStatus.SENT_TO_VENDOR;
+      if (totalToSend > 0) {
+        next =
+          currentStatus === ClaimStatus.SUBMITTED
+            ? ClaimStatus.SUBMITTED
+            : ClaimStatus.VALIDATED;
+      } else if (totalAtVendor > 0) next = ClaimStatus.SENT_TO_VENDOR;
       else next = ClaimStatus.RECEIVED_FROM_VENDOR;
     } else if (short) {
       advanceFlag = ClaimAdvanceFlag.VENDOR_SHORT;
