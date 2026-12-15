@@ -59,7 +59,7 @@ export class AiModelService {
 
     return allowed.includes(effort as Gpt5ReasoningEffort)
       ? (effort as Gpt5ReasoningEffort)
-      : 'minimal';
+      : 'low';
   }
 
   /**
