@@ -128,7 +128,7 @@ export class AiModelService {
         // because LangChain would otherwise keep sending max_tokens.
         modelKwargs: {
           max_completion_tokens: options.maxTokens,
-          reasoning_effort: options.reasoningEffort ?? 'minimal',
+          reasoning_effort: 'low',
         },
       });
     }
