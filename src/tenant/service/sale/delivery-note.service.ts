@@ -16,6 +16,8 @@ import {
   SaleOrderItem,
 } from 'src/tenant-db/entities/sale-order.entity';
 import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
+import { Business } from 'src/tenant-db/entities/business.entity';
+import { PdfLogoService, PdfRendererService, safePdfFilenamePart } from 'src/common/pdf';
 import { ReferenceType } from 'src/tenant-db/entities/stock.entity';
 import { AccountTransactionReferenceType } from 'src/tenant-db/entities/transaction.entity';
 import { CreateDeliveryNoteDto } from '../../dto/delivery-note/create-delivery-note.dto';
@@ -46,6 +48,8 @@ import {
   resolveDiscountFromAmountOrPercentage,
 } from 'src/common/discount/resolve-discount';
 import { normalizeWarranty } from '../../utils/normalize-warranty';
+import { PrintThemeService } from '../print-theme.service';
+import { buildDeliveryNotePdfHtml } from './delivery-note-pdf.template';
 
 const DELIVERY_NOTE_NUMBER_PREFIX = 'DN';
 
@@ -93,6 +97,9 @@ export class DeliveryNoteService {
     private readonly transactionService: TransactionService,
     private readonly saleInvoiceService: SaleInvoiceService,
     private readonly listAnalyticsService: ListAnalyticsService,
+    private readonly pdfRendererService: PdfRendererService,
+    private readonly pdfLogoService: PdfLogoService,
+    private readonly printThemeService: PrintThemeService,
   ) {}
 
   private assertBusinessId(businessId?: string): string {
@@ -877,6 +884,7 @@ export class DeliveryNoteService {
             id: deliveryNote.customer.id,
             code: deliveryNote.customer.code,
             name: deliveryNote.customer.name,
+            address: deliveryNote.customer.address,
             type: deliveryNote.customer.type,
           }
         : null,
@@ -1267,6 +1275,37 @@ export class DeliveryNoteService {
     });
 
     return { data: this.mapDeliveryNote(deliveryNote) };
+  }
+
+  async generatePdf(
+    tenantDb: DataSource,
+    businessId: string | undefined,
+    deliveryNoteId: string,
+    actorUserId: string,
+    tenantId?: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const scopedBusinessId = this.assertBusinessId(businessId);
+    const [deliveryNote, business, theme] = await Promise.all([
+      this.findDeliveryNoteForBusiness(tenantDb, scopedBusinessId, deliveryNoteId),
+      tenantDb.getRepository(Business).findOne({
+        where: { id: scopedBusinessId, deletedAt: IsNull() },
+      }),
+      this.printThemeService.resolveForTenant(tenantId),
+    ]);
+    if (!business) throw new NotFoundException('Business not found');
+
+    const logoDataUri = await this.pdfLogoService.fetchLogoDataUri(business.logo);
+    const html = buildDeliveryNotePdfHtml(this.mapDeliveryNote(deliveryNote), business, logoDataUri, new Date(), theme);
+    const buffer = await this.pdfRendererService.renderHtmlToPdf({ html, enforceSinglePage: false });
+
+    await this.activityLogService.recordActivityLog(tenantDb, {
+      actorId: actorUserId,
+      businessId: scopedBusinessId,
+      action: 'DELIVERY_NOTE_PDF_DOWNLOADED',
+      description: `Delivery note ${deliveryNote.deliveryNoteNumber} PDF downloaded`,
+      metadata: { deliveryNoteId: deliveryNote.id },
+    });
+    return { buffer, filename: `Delivery-Note-${safePdfFilenamePart(deliveryNote.deliveryNoteNumber)}.pdf` };
   }
 
   async approve(

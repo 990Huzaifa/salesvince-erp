@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { toString as renderQrSvg } from 'qrcode';
-import { DOCUMENT_LAYOUT_MARKER } from 'src/common/pdf/document-template-layout';
+import { DOCUMENT_LAYOUT_MARKER, SALE_WARRANTY_TEXT } from 'src/common/pdf/document-template-layout';
 import { DocumentTemplateDocumentType as Type } from 'src/master-db/entities/document-template-item.entity';
 import { getDocumentLayoutFontCss } from './document-layout-fonts';
 
@@ -284,7 +284,7 @@ function transaction(title: string, path: 'invoice' | 'order' | 'purchaseOrder',
   );
   const records = table(`${path}.items`, [
     { label: 'S. No.', value: value('lineNumber'), width: '40px' },
-    { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) },
+    { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) + (purchase ? '' : SALE_WARRANTY_TEXT) },
     { label: 'Qty', value: `${quantity('quantity', 'qty')} ${value('measurement_unit', 'uom.name', 'uomString')}`, width: '68px', right: true },
     { label: 'Unit price', value: money('unit_price', purchase ? 'purchaseUnitPrice' : 'saleUnitPrice', 'rate'), width: '76px', right: true },
     { label: 'Disc. %', value: value('documentPercent.discountPercentage', 'discountPercentage'), width: '56px', right: true },
