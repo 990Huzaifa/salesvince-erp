@@ -1,6 +1,10 @@
 import { HttpException, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { existsSync } from 'fs';
-import puppeteer, { type Browser, type LaunchOptions } from 'puppeteer';
+import puppeteer, {
+  type Browser,
+  type LaunchOptions,
+  type Page,
+} from 'puppeteer';
 import { PDFDocument } from 'pdf-lib';
 import { pdfConfig } from './pdf.config';
 import { browserLaunchFailed, pdfRenderFailed, singlePageOverflow } from './pdf.errors';
@@ -20,25 +24,69 @@ const SYSTEM_CHROME_PATHS = [
   '/snap/bin/chromium',
 ];
 
+const BROWSER_CONNECTION_ERROR =
+  /connection closed|target closed|session closed|browser has disconnected|protocol error/i;
+
 @Injectable()
 export class PdfRendererService implements OnModuleDestroy {
   private browserPromise?: Promise<Browser>;
+  private activeBrowser?: Browser;
 
   async onModuleDestroy(): Promise<void> {
     await this.closeBrowser();
   }
 
   async closeBrowser(): Promise<void> {
-    if (!this.browserPromise) {
+    const pendingBrowser = this.browserPromise;
+    this.browserPromise = undefined;
+    this.activeBrowser = undefined;
+
+    if (!pendingBrowser) {
       return;
     }
 
-    const activeBrowser = await this.browserPromise.catch(() => null);
-    this.browserPromise = undefined;
-    await activeBrowser?.close();
+    const browser = await pendingBrowser.catch(() => null);
+    if (!browser) {
+      return;
+    }
+
+    try {
+      await browser.close();
+    } catch {
+      // Browser may already be gone after a crash or disconnect.
+    }
   }
 
   async renderHtmlToPdf(options: RenderHtmlToPdfOptions): Promise<Buffer> {
+    try {
+      return await this.renderHtmlToPdfOnce(options);
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      if (!this.isBrowserConnectionError(error)) {
+        this.rethrowPdfError(error, pdfRenderFailed);
+      }
+
+      await this.closeBrowser();
+
+      try {
+        return await this.renderHtmlToPdfOnce(options);
+      } catch (retryError) {
+        this.rethrowPdfError(
+          retryError,
+          this.isBrowserLaunchError(retryError)
+            ? browserLaunchFailed
+            : pdfRenderFailed,
+        );
+      }
+    }
+  }
+
+  private async renderHtmlToPdfOnce(
+    options: RenderHtmlToPdfOptions,
+  ): Promise<Buffer> {
     const {
       html,
       contentSelector = '.pdf-content',
@@ -53,9 +101,9 @@ export class PdfRendererService implements OnModuleDestroy {
       this.rethrowPdfError(error, browserLaunchFailed);
     }
 
-    const page = await browser.newPage();
-
+    let page: Page | undefined;
     try {
+      page = await browser.newPage();
       await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
       await page.emulateMediaType('print');
 
@@ -97,10 +145,8 @@ export class PdfRendererService implements OnModuleDestroy {
       }
 
       return Buffer.from(pdfBytes);
-    } catch (error) {
-      this.rethrowPdfError(error, pdfRenderFailed);
     } finally {
-      await page.close();
+      await page?.close().catch(() => undefined);
     }
   }
 
@@ -116,24 +162,46 @@ export class PdfRendererService implements OnModuleDestroy {
     throw fallback(detail);
   }
 
-  private getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) {
-      this.browserPromise = this.launchBrowser().catch((error) => {
-        this.browserPromise = undefined;
-        throw error;
-      });
+  private async getBrowser(): Promise<Browser> {
+    if (this.browserPromise) {
+      try {
+        const browser = await this.browserPromise;
+        if (browser.connected) {
+          return browser;
+        }
+      } catch {
+        // Previous launch failed or the cached browser is unusable.
+      }
+
+      this.browserPromise = undefined;
+      this.activeBrowser = undefined;
     }
+
+    this.browserPromise = this.launchBrowser().catch((error) => {
+      this.browserPromise = undefined;
+      this.activeBrowser = undefined;
+      throw error;
+    });
 
     return this.browserPromise;
   }
 
   private async launchBrowser(): Promise<Browser> {
     const executablePath = await this.resolveLaunchExecutablePath();
-
-    return puppeteer.launch({
+    const browser = await puppeteer.launch({
       ...this.buildLaunchOptions(),
       executablePath,
     });
+
+    this.activeBrowser = browser;
+    browser.on('disconnected', () => {
+      if (this.activeBrowser === browser) {
+        this.browserPromise = undefined;
+        this.activeBrowser = undefined;
+      }
+    });
+
+    return browser;
   }
 
   private buildLaunchOptions(): LaunchOptions {
@@ -178,5 +246,27 @@ export class PdfRendererService implements OnModuleDestroy {
     }
 
     return undefined;
+  }
+
+  private isBrowserConnectionError(error: unknown): boolean {
+    if (!(error instanceof Error)) {
+      return false;
+    }
+
+    return (
+      error.name === 'ConnectionClosedError' ||
+      error.name === 'TargetCloseError' ||
+      BROWSER_CONNECTION_ERROR.test(error.message)
+    );
+  }
+
+  private isBrowserLaunchError(error: unknown): boolean {
+    if (!(error instanceof Error)) {
+      return false;
+    }
+
+    return /failed to launch|browser was not found|could not find chrome|spawn/i.test(
+      error.message,
+    );
   }
 }
