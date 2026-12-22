@@ -19,7 +19,10 @@ import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
 import { ReferenceType } from 'src/tenant-db/entities/stock.entity';
 import { AccountTransactionReferenceType } from 'src/tenant-db/entities/transaction.entity';
 import { CreateDeliveryNoteDto } from '../../dto/delivery-note/create-delivery-note.dto';
-import { CreateDeliveryNoteItemDto } from '../../dto/delivery-note/create-delivery-note-item.dto';
+import {
+  CreateDeliveryNoteItemDto,
+  CreateDeliveryNoteItemWarrantyDto,
+} from '../../dto/delivery-note/create-delivery-note-item.dto';
 import { UpdateDeliveryNoteDto } from '../../dto/delivery-note/update-delivery-note.dto';
 import { UpdateDeliveryNoteItemDto } from '../../dto/delivery-note/update-delivery-note-item.dto';
 import { ActivityLogService } from '../activity-log.service';
@@ -42,6 +45,7 @@ import {
   isExplicitDiscountPercentage,
   resolveDiscountFromAmountOrPercentage,
 } from 'src/common/discount/resolve-discount';
+import { normalizeWarranty } from '../../utils/normalize-warranty';
 
 const DELIVERY_NOTE_NUMBER_PREFIX = 'DN';
 
@@ -61,6 +65,7 @@ type ResolvedDeliveryNoteLine = {
   taxPercentage: number;
   taxAmount: number;
   totalAmount: number;
+  warranty: string | null;
 };
 
 type DeliveryNoteTotals = {
@@ -341,6 +346,7 @@ export class DeliveryNoteService {
       taxPercentage: 0,
       taxAmount: 0,
       totalAmount: this.roundAmount(Number(orderItem.totalAmount) * ratio),
+      warranty: orderItem.warranty ?? null,
     };
   }
 
@@ -348,6 +354,7 @@ export class DeliveryNoteService {
     orderItem: SaleOrderItem,
     deliveredQuantity: number,
     headerTaxPercentage: number,
+    warranty?: string | null,
   ): ResolvedDeliveryNoteLine {
     const saleUnitPrice = this.roundAmount(Number(orderItem.saleUnitPrice));
     const lineSubtotal = saleUnitPrice * deliveredQuantity;
@@ -373,6 +380,10 @@ export class DeliveryNoteService {
       taxPercentage: headerTaxPercentage,
       taxAmount,
       totalAmount,
+      warranty:
+        warranty !== undefined
+          ? normalizeWarranty(warranty)
+          : (orderItem.warranty ?? null),
     };
   }
 
@@ -468,6 +479,7 @@ export class DeliveryNoteService {
         taxPercentage: line.taxPercentage,
         taxAmount: line.taxAmount,
         totalAmount: line.totalAmount,
+        warranty: line.warranty,
       }),
     );
   }
@@ -515,7 +527,11 @@ export class DeliveryNoteService {
       (order.items ?? []).map((item) => [item.id, item]),
     );
 
-    const inputItems =
+    const inputItems: Array<{
+      saleOrderItemId: string;
+      deliveredQuantity: number;
+      warranty?: string | null;
+    }> =
       dtoItems ??
       (order.items ?? []).map((item) => ({
         saleOrderItemId: item.id,
@@ -566,6 +582,7 @@ export class DeliveryNoteService {
           orderItem,
           input.deliveredQuantity,
           headerTaxPercentage,
+          input.warranty,
         ),
       );
     }
@@ -579,6 +596,43 @@ export class DeliveryNoteService {
     return lines;
   }
 
+  private applyCreateWarrantyOverrides(
+    order: SaleOrder,
+    lines: ResolvedDeliveryNoteLine[],
+    dtoItems: CreateDeliveryNoteItemWarrantyDto[] | undefined,
+  ): void {
+    if (!dtoItems?.length) {
+      return;
+    }
+
+    const orderItemIds = new Set((order.items ?? []).map((item) => item.id));
+    const warrantyBySaleOrderItemId = new Map<string, string | null | undefined>();
+
+    for (const item of dtoItems) {
+      if (!orderItemIds.has(item.saleOrderItemId)) {
+        throw new BadRequestException(
+          `Sale order item ${item.saleOrderItemId} not found on this order`,
+        );
+      }
+      if (warrantyBySaleOrderItemId.has(item.saleOrderItemId)) {
+        throw new BadRequestException(
+          `Sale order item ${item.saleOrderItemId} is duplicated`,
+        );
+      }
+      warrantyBySaleOrderItemId.set(item.saleOrderItemId, item.warranty);
+    }
+
+    for (const line of lines) {
+      if (!warrantyBySaleOrderItemId.has(line.saleOrderItemId)) {
+        continue;
+      }
+      const warranty = warrantyBySaleOrderItemId.get(line.saleOrderItemId);
+      if (warranty !== undefined) {
+        line.warranty = normalizeWarranty(warranty);
+      }
+    }
+  }
+
   private resolveUpdateLines(
     order: SaleOrder,
     dtoItems: UpdateDeliveryNoteItemDto[],
@@ -590,6 +644,7 @@ export class DeliveryNoteService {
       dtoItems.map((item) => ({
         saleOrderItemId: item.saleOrderItemId,
         deliveredQuantity: item.deliveredQuantity,
+        warranty: item.warranty,
       })),
       priorDelivered,
       headerTaxPercentage,
@@ -802,6 +857,7 @@ export class DeliveryNoteService {
       taxPercentage: item.taxPercentage,
       taxAmount: item.taxAmount,
       totalAmount: item.totalAmount,
+      warranty: item.warranty ?? null,
     }));
 
     return {
@@ -998,8 +1054,9 @@ export class DeliveryNoteService {
       dto.saleOrderId,
     );
 
-    // Create payload only supplies saleOrderId + deliveryNoteDate (+ status for
-    // create-and-approve). Header amounts, notes, and lines always come from SO.
+    // Create payload supplies saleOrderId + deliveryNoteDate (+ status for
+    // create-and-approve). Quantities, header amounts, and notes come from SO.
+    // Warranty copies from the sale order item unless items override it.
     const taxPercentage = this.roundAmount(Number(order.taxPercentage));
     const discountPercentage = Number(order.discountPercentage);
     const deliveryCost = this.roundAmount(Number(order.deliveryCost ?? 0));
@@ -1013,6 +1070,7 @@ export class DeliveryNoteService {
       priorDelivered,
       taxPercentage,
     );
+    this.applyCreateWarrantyOverrides(order, resolvedLines, dto.items);
     const lineBase = this.lineBaseFromResolvedLines(resolvedLines);
     const totals = this.computeDeliveryNoteTotals(resolvedLines, {
       deliveryCost,
@@ -1358,12 +1416,33 @@ export class DeliveryNoteService {
           order.id,
           deliveryNote.id,
         );
+        const previousItems = await manager.getRepository(DeliveryNoteItem).find({
+          where: { deliveryNoteId: deliveryNote.id },
+        });
+        const previousWarrantyBySoItemId = new Map(
+          previousItems.map((item) => [
+            item.saleOrderItemId,
+            item.warranty ?? null,
+          ]),
+        );
         resolvedLines = this.resolveUpdateLines(
           order,
           dto.items,
           priorDelivered,
           taxPercentage,
         );
+        for (const line of resolvedLines) {
+          const dtoItem = dto.items.find(
+            (item) => item.saleOrderItemId === line.saleOrderItemId,
+          );
+          if (
+            dtoItem?.warranty === undefined &&
+            previousWarrantyBySoItemId.has(line.saleOrderItemId)
+          ) {
+            line.warranty =
+              previousWarrantyBySoItemId.get(line.saleOrderItemId) ?? null;
+          }
+        }
 
         await manager
           .getRepository(DeliveryNoteItem)
@@ -1393,6 +1472,7 @@ export class DeliveryNoteService {
           taxPercentage: Number(item.taxPercentage),
           taxAmount: Number(item.taxAmount),
           totalAmount: Number(item.totalAmount),
+          warranty: item.warranty ?? null,
         }));
       }
 
@@ -1500,6 +1580,7 @@ export class DeliveryNoteService {
           taxPercentage: line.taxPercentage,
           taxAmount: line.taxAmount,
           totalAmount: line.totalAmount,
+          warranty: line.warranty,
         });
       }
     }

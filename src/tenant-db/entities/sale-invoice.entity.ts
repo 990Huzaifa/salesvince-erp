@@ -152,6 +152,9 @@ export class SaleInvoiceItem {
     @Column({type: 'decimal', precision: 18, scale: 2})
     totalAmount: number;
 
+    @Column({ type: 'varchar', nullable: true, default: null })
+    warranty: string | null;
+
     @CreateDateColumn()
     createdAt: Date;
 

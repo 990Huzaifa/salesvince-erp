@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 
 export class UpdateDeliveryNoteItemDto {
   @IsOptional()
@@ -11,4 +11,9 @@ export class UpdateDeliveryNoteItemDto {
   @IsInt()
   @Min(0)
   deliveredQuantity: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  warranty?: string | null;
 }

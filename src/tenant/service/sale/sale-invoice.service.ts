@@ -299,6 +299,7 @@ export class SaleInvoiceService {
       taxPercentage: item.taxPercentage,
       taxAmount: item.taxAmount,
       totalAmount: item.totalAmount,
+      warranty: item.warranty ?? null,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     }));
@@ -408,6 +409,7 @@ export class SaleInvoiceService {
             taxPercentage: line.taxPercentage,
             taxAmount: line.taxAmount,
             totalAmount: line.totalAmount,
+            warranty: line.warranty ?? null,
           }),
         ),
     );
@@ -473,6 +475,7 @@ export class SaleInvoiceService {
         taxPercentage: Number(dnLine.taxPercentage),
         taxAmount: Number(dnLine.taxAmount),
         totalAmount: Number(dnLine.totalAmount),
+        warranty: dnLine.warranty ?? null,
       });
     }
 

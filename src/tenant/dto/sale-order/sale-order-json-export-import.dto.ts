@@ -57,6 +57,11 @@ export class SaleOrderJsonLineItemDto {
   @Min(0)
   @Type(() => Number)
   discountPercentage?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  warranty?: string | null;
 }
 
 export class SaleOrderJsonItemDto {

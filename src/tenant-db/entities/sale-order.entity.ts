@@ -168,7 +168,10 @@ export class SaleOrderItem {
     discountAmount: number;
 
     @Column({type: 'decimal', precision: 18, scale: 2, default: 0})
-    totalAmount: number;    
+    totalAmount: number;
+
+    @Column({ type: 'varchar', nullable: true, default: null })
+    warranty: string | null;
 
     @CreateDateColumn()
     createdAt: Date;

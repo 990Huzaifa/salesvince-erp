@@ -79,6 +79,7 @@ import {
   Transaction,
 } from 'src/tenant-db/entities/transaction.entity';
 import { DocumentTemplateRendererService } from '../document-template-renderer.service';
+import { normalizeWarranty } from '../../utils/normalize-warranty';
 
 const ORDER_NUMBER_PREFIX = 'SO';
 
@@ -100,6 +101,7 @@ type ResolvedSaleOrderLine = {
   discountPercentage: number;
   discountAmount: number;
   totalAmount: number;
+  warranty: string | null;
 };
 
 type ValidatedSaleOrderLines = {
@@ -335,6 +337,9 @@ export class SaleOrderService {
         discountPercentage,
         discountAmount,
         totalAmount,
+        ...(item.warranty !== undefined
+          ? { warranty: normalizeWarranty(item.warranty) }
+          : {}),
       });
     }
   }
@@ -392,6 +397,7 @@ export class SaleOrderService {
         discountPercentage,
         discountAmount,
         totalAmount,
+        warranty: normalizeWarranty(item.warranty),
       };
     }
 
@@ -408,6 +414,7 @@ export class SaleOrderService {
       discountPercentage,
       discountAmount,
       totalAmount,
+      warranty: normalizeWarranty(item.warranty),
     };
   }
 
@@ -676,6 +683,7 @@ export class SaleOrderService {
         discountPercentage: line.discountPercentage,
         discountAmount: line.discountAmount,
         totalAmount: line.totalAmount,
+        warranty: line.warranty,
       }),
     );
   }
@@ -866,6 +874,7 @@ export class SaleOrderService {
       discountPercentage: item.discountPercentage,
       discountAmount: item.discountAmount,
       totalAmount: item.totalAmount,
+      warranty: item.warranty ?? null,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     }));
@@ -1084,6 +1093,10 @@ export class SaleOrderService {
           discountPercentage: line.discountPercentage,
           discountAmount: line.discountAmount,
           totalAmount: line.totalAmount,
+          warranty:
+            item.warranty !== undefined
+              ? line.warranty
+              : (existing.warranty ?? null),
         });
         continue;
       }
@@ -1103,6 +1116,7 @@ export class SaleOrderService {
           discountPercentage: line.discountPercentage,
           discountAmount: line.discountAmount,
           totalAmount: line.totalAmount,
+          warranty: line.warranty,
         }),
       );
     }
@@ -1967,6 +1981,7 @@ export class SaleOrderService {
           purchaseUnitPrice: Number(item.purchaseUnitPrice),
           saleUnitPrice: Number(item.saleUnitPrice),
           discountPercentage: Number(item.discountPercentage),
+          warranty: item.warranty ?? null,
         }));
 
       const validated = await this.validateLineItems(
@@ -2083,6 +2098,7 @@ export class SaleOrderService {
         discountPercentage: Number(item.discountPercentage),
         discountAmount: Number(item.discountAmount),
         totalAmount: Number(item.totalAmount),
+        warranty: item.warranty ?? null,
       }));
 
       const totals = this.computeOrderTotals(resolvedLines, {
@@ -2963,6 +2979,7 @@ export class SaleOrderService {
       discountPercentage: Number(item.discountPercentage),
       discountAmount: Number(item.discountAmount),
       totalAmount: Number(item.totalAmount),
+      warranty: item.warranty ?? null,
     }));
 
     const totals = this.computeOrderTotals(resolvedLines, {
@@ -3342,6 +3359,7 @@ export class SaleOrderService {
         purchaseUnitPrice: this.toJsonNumber(item.purchaseUnitPrice),
         saleUnitPrice: this.toJsonNumber(item.saleUnitPrice),
         discountPercentage: this.toJsonNumber(item.discountPercentage),
+        warranty: item.warranty ?? null,
       })),
     };
   }
@@ -3668,6 +3686,7 @@ export class SaleOrderService {
         ...(line.discountPercentage !== undefined
           ? { discountPercentage: line.discountPercentage }
           : {}),
+        ...(line.warranty !== undefined ? { warranty: line.warranty } : {}),
       });
     }
 

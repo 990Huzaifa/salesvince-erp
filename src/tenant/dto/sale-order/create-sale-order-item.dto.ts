@@ -3,7 +3,9 @@ import {
   IsInt,
   IsNumber,
   IsOptional,
+  IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateBy,
   ValidateIf,
@@ -102,4 +104,9 @@ export class CreateSaleOrderItemDto {
   @IsNumber()
   @Min(0)
   discountPercentage?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  warranty?: string | null;
 }
