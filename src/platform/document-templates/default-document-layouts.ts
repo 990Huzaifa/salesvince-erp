@@ -323,7 +323,6 @@ function voucher() {
 
 function deliveryNote() {
   const path = 'deliveryNote';
-  const amounts = [`${path}.total`, `${path}.totalAmount`];
   const fields = cards(
     party('Deliver to', value(`${path}.customer.name`, `${path}.customerName`), value(`${path}.customer.address`), value(`${path}.customer.phone`)),
     details('Delivery details',
@@ -334,19 +333,15 @@ function deliveryNote() {
   );
   const records = table(`${path}.items`, [
     { label: 'S. No.', value: value('lineNumber'), width: '40px' },
-    { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) },
-    { label: 'Ordered', value: quantity('orderedQuantity'), width: '64px', right: true },
-    { label: 'Delivered', value: `${quantity('deliveredQuantity', 'quantity', 'qty')} ${value('measurement_unit', 'uom.name')}`, width: '88px', right: true },
-    { label: 'Unit price', value: money('unit_price', 'saleUnitPrice', 'rate'), width: '76px', right: true },
-    { label: amountHeading, value: money('total', 'totalAmount'), width: '104px', right: true, strong: true },
-  ], `<td></td><td>${value('documentTotals.itemCount')}</td><td></td><td class="right">${value('documentTotals.quantity')}</td><td></td>
-      <td class="right">${money(...amounts)}</td>`);
-  const totals = totalLine('Total', money('documentTotals.subtotal', ...amounts)) +
-    totalLine('Less discount', money(`${path}.totalDiscountAmount`, `${path}.total_discount`), true) +
-    totalLine('Tax', value(`documentNonzeroAmount.${path}.totalTaxAmount`, `documentNonzeroAmount.${path}.total_tax`), true) +
-    totalLine('Delivery', value(`documentNonzeroAmount.${path}.deliveryCost`, `documentNonzeroAmount.${path}.delivery_cost`), true) +
-    total('Total amount', money(...amounts), false);
-  return document('Delivery Note', bind(`${path}.deliveryNoteNumber`), fields + records + summary(words(...amounts), totals), 'A4', 'Delivery Note', 'line-items');
+    { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) + SALE_WARRANTY_TEXT },
+    { label: 'UOM', value: value('measurement_unit', 'uom.name'), width: '58px' },
+    { label: 'Ordered Qty', value: quantity('orderedQuantity'), width: '88px', right: true },
+    { label: 'Delivered Qty', value: quantity('deliveredQuantity', 'quantity', 'qty'), width: '96px', right: true, strong: true },
+  ], `<td></td><td>Total delivered quantity</td><td colspan="3" class="right">${value('documentTotals.quantity')}</td>`);
+  const signatures = `<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:44px;text-align:center;break-inside:avoid">
+    ${['Prepared By', 'Delivered By', 'Received By'].map((label) => `<div style="border-top:1px solid #dbe1e5;padding-top:7px;font-size:11px;color:#667085">${label}</div>`).join('')}
+  </section>`;
+  return document('Delivery Note', bind(`${path}.deliveryNoteNumber`), fields + records + signatures, 'A4', 'Delivery Note', 'line-items');
 }
 
 function warehouseSlip() {

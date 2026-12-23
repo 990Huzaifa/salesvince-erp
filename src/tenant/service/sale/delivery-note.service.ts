@@ -17,6 +17,7 @@ import {
 } from 'src/tenant-db/entities/sale-order.entity';
 import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
 import { Business } from 'src/tenant-db/entities/business.entity';
+import { DocumentTemplateDocumentType } from 'src/master-db/entities/document-template-item.entity';
 import { PdfLogoService, PdfRendererService, safePdfFilenamePart } from 'src/common/pdf';
 import { ReferenceType } from 'src/tenant-db/entities/stock.entity';
 import { AccountTransactionReferenceType } from 'src/tenant-db/entities/transaction.entity';
@@ -47,7 +48,8 @@ import {
   isExplicitDiscountPercentage,
   resolveDiscountFromAmountOrPercentage,
 } from 'src/common/discount/resolve-discount';
-import { normalizeWarranty } from '../../utils/normalize-warranty';
+import { getWarrantyPrintFields, normalizeWarranty } from '../../utils/normalize-warranty';
+import { DocumentTemplateRendererService } from '../document-template-renderer.service';
 import { PrintThemeService } from '../print-theme.service';
 import { buildDeliveryNotePdfHtml } from './delivery-note-pdf.template';
 
@@ -100,6 +102,7 @@ export class DeliveryNoteService {
     private readonly pdfRendererService: PdfRendererService,
     private readonly pdfLogoService: PdfLogoService,
     private readonly printThemeService: PrintThemeService,
+    private readonly documentTemplateRendererService: DocumentTemplateRendererService,
   ) {}
 
   private assertBusinessId(businessId?: string): string {
@@ -885,6 +888,7 @@ export class DeliveryNoteService {
             code: deliveryNote.customer.code,
             name: deliveryNote.customer.name,
             address: deliveryNote.customer.address,
+            phone: deliveryNote.customer.phone,
             type: deliveryNote.customer.type,
           }
         : null,
@@ -1283,19 +1287,55 @@ export class DeliveryNoteService {
     deliveryNoteId: string,
     actorUserId: string,
     tenantId?: string,
+    clientIp?: string,
   ): Promise<{ buffer: Buffer; filename: string }> {
     const scopedBusinessId = this.assertBusinessId(businessId);
-    const [deliveryNote, business, theme] = await Promise.all([
+    const [deliveryNote, business] = await Promise.all([
       this.findDeliveryNoteForBusiness(tenantDb, scopedBusinessId, deliveryNoteId),
       tenantDb.getRepository(Business).findOne({
         where: { id: scopedBusinessId, deletedAt: IsNull() },
       }),
-      this.printThemeService.resolveForTenant(tenantId),
     ]);
     if (!business) throw new NotFoundException('Business not found');
 
     const logoDataUri = await this.pdfLogoService.fetchLogoDataUri(business.logo);
-    const html = buildDeliveryNotePdfHtml(this.mapDeliveryNote(deliveryNote), business, logoDataUri, new Date(), theme);
+    const note = this.mapDeliveryNote(deliveryNote);
+    const templateNote = {
+      ...note,
+      items: note.items.map((item) => ({
+        ...item,
+        product_name: item.service?.name || item.product?.name || '',
+        specification: item.productFlavour?.flavour?.name || '',
+        measurement_unit: item.uom?.name || '',
+        quantity: item.deliveredQuantity,
+        ...getWarrantyPrintFields(item.warranty),
+      })),
+    };
+    const companyInfo = {
+      name: business.name,
+      legalName: business.legalName,
+      address: business.address,
+      mobile: business.phone,
+      supportPhone: business.customerSupportNumber,
+      currency: business.currency,
+      logo: logoDataUri,
+    };
+    let html: string;
+    try {
+      html = await this.documentTemplateRendererService.render(
+        tenantDb,
+        scopedBusinessId,
+        DocumentTemplateDocumentType.DELIVERY_NOTE,
+        { deliveryNote: templateNote, companyInfo },
+        tenantId,
+        clientIp,
+        actorUserId,
+      );
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) throw error;
+      const theme = await this.printThemeService.resolveForTenant(tenantId);
+      html = buildDeliveryNotePdfHtml(note, business, logoDataUri, new Date(), theme);
+    }
     const buffer = await this.pdfRendererService.renderHtmlToPdf({ html, enforceSinglePage: false });
 
     await this.activityLogService.recordActivityLog(tenantDb, {
