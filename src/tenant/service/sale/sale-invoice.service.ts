@@ -41,6 +41,7 @@ import {
   startOfDay,
 } from '../report/report-query.helper';
 import { DocumentTemplateRendererService } from '../document-template-renderer.service';
+import { getWarrantyPrintFields } from '../../utils/normalize-warranty';
 
 const INVOICE_NUMBER_PREFIX = 'SI';
 
@@ -783,6 +784,7 @@ export class SaleInvoiceService {
 
         return {
           ...item,
+          ...getWarrantyPrintFields(item.warranty),
           product_id:
             item.service?.code ||
             item.product?.skuCode ||

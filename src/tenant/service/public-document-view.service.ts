@@ -38,6 +38,7 @@ import { TenantConnectionManager } from 'src/tenant-db/services/tenant-connectio
 import { DocumentTemplateRendererService } from './document-template-renderer.service';
 import { MasterTenantDataService } from './master-tenant-data.service';
 import { WarehouseSlipPdfService } from './warehouse-slip-pdf.service';
+import { getWarrantyPrintFields } from '../utils/normalize-warranty';
 
 type PublicBusiness = {
   id: string;
@@ -137,6 +138,7 @@ export class PublicDocumentViewService {
         flavour: item.productFlavour?.flavour?.name ?? null,
         unit: item.uom?.name ?? null,
         quantity: Number(item.quantity ?? 0),
+        warranty: item.warranty ?? null,
         rate: Number(item.saleUnitPrice ?? 0),
         discountPercentage: Number(item.discountPercentage ?? 0),
         discountAmount: Number(item.discountAmount ?? 0),
@@ -169,6 +171,9 @@ export class PublicDocumentViewService {
           '',
         product_name: item.service?.name || item.product?.name || '',
         measurement_unit: item.uom?.name || '',
+        warranty: item.warranty ?? null,
+        ...getWarrantyPrintFields(item.warranty),
+        saleUnitPrice: Number(item.saleUnitPrice ?? 0),
         unit_price: Number(item.saleUnitPrice ?? 0),
         rate: Number(item.saleUnitPrice ?? 0),
         qty: Number(item.quantity ?? 0),
@@ -273,6 +278,7 @@ export class PublicDocumentViewService {
         flavour: item.productFlavour?.flavour?.name ?? null,
         unit: item.uom?.name ?? null,
         quantity: Number(item.quantity ?? 0),
+        warranty: item.warranty ?? null,
         rate: Number(item.saleUnitPrice ?? 0),
         discountPercentage: Number(item.discountPercentage ?? 0),
         discountAmount: Number(item.discountAmount ?? 0),
@@ -326,6 +332,9 @@ export class PublicDocumentViewService {
             skuCode: item.product?.skuCode,
           },
           measurement_unit: item.uom?.name || '',
+          warranty: item.warranty ?? null,
+          ...getWarrantyPrintFields(item.warranty),
+          saleUnitPrice: unitPrice,
           unit_price: unitPrice,
           rate: unitPrice,
           qty: quantity,

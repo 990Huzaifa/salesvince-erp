@@ -27,6 +27,7 @@ import { buildClassicDocumentPdfHtml } from './classic-document-template';
 import {
   getDocumentLayoutNamespace,
   removeLegacyDocumentRowBreaks,
+  withSaleWarrantyText,
 } from 'src/common/pdf/document-template-layout';
 import { prepareDocumentTemplateData, readDocumentTemplateValue } from './document-template-values';
 
@@ -99,7 +100,10 @@ export class DocumentTemplateRendererService {
       );
     }
 
-    let content = removeLegacyDocumentRowBreaks(item.content?.trim() ?? null);
+    let content = withSaleWarrantyText(
+      removeLegacyDocumentRowBreaks(item.content?.trim() ?? null),
+      documentType,
+    );
     if (!content) {
       throw new NotFoundException(`The ${documentType} sub-template content is empty`);
     }

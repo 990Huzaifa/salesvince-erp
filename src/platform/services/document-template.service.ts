@@ -10,6 +10,7 @@ import { extname } from 'path';
 import {
   getDocumentLayoutNamespace,
   removeLegacyDocumentRowBreaks,
+  withSaleWarrantyText,
 } from 'src/common/pdf/document-template-layout';
 import { S3Service } from 'src/common/s3/s3.service';
 import { ActivityLogActorType } from 'src/master-db/entities/activity-log.entity';
@@ -250,7 +251,15 @@ export class DocumentTemplateService {
       { templateId: id },
     );
 
-    return template;
+    return {
+      ...template,
+      items: template.items?.map((item) => ({
+        ...item,
+        content: item.sourceType === DocumentTemplateSourceType.INLINE
+          ? withSaleWarrantyText(item.content, item.documentType)
+          : item.content,
+      })),
+    };
   }
 
   /**
@@ -279,7 +288,7 @@ export class DocumentTemplateService {
         sourceType: item.sourceType,
         engine: item.engine,
         content: item.sourceType === DocumentTemplateSourceType.INLINE
-          ? removeLegacyDocumentRowBreaks(item.content)
+          ? withSaleWarrantyText(removeLegacyDocumentRowBreaks(item.content), item.documentType)
           : item.content,
         fileUrl: item.fileUrl,
         fileMimeType: item.fileMimeType,

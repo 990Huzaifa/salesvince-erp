@@ -8,16 +8,21 @@ import {
   type BusinessPdfContext,
   type PrintThemeColors,
 } from 'src/common/pdf';
+import { getWarrantyPrintFields } from '../../utils/normalize-warranty';
 
 const MAX_ROWS = 15;
 
 type SaleInvoicePdfItem = {
   product?: { name?: string | null } | null;
+  product_name?: string | null;
+  service?: { name?: string | null } | null;
   uom?: { name?: string | null } | null;
+  measurement_unit?: string | null;
   quantity: number;
   saleUnitPrice: number;
   discountAmount: number;
   totalAmount: number;
+  warranty?: string | null;
 };
 
 type SaleInvoicePdfDocument = {
@@ -71,12 +76,14 @@ const renderItemRow = (item: SaleInvoicePdfItem, index: number): string => {
     quantity > 0
       ? Math.max(0, unitPrice - discountAmount / quantity)
       : unitPrice;
+  const { warrantyText } = getWarrantyPrintFields(item.warranty);
 
   return `
   <tr class="item-row ${index % 2 === 0 ? 'row-a' : 'row-b'}">
     <td class="center">${index + 1}</td>
-    <td>${escapeHtml(valueOrEmpty(item.product?.name))}</td>
-    <td class="center">${escapeHtml(valueOrEmpty(item.uom?.name))}</td>
+    <td>${escapeHtml(valueOrEmpty(item.service?.name || item.product?.name || item.product_name))}
+      ${warrantyText ? `<div class="item-warranty">${escapeHtml(warrantyText)}</div>` : ''}</td>
+    <td class="center">${escapeHtml(valueOrEmpty(item.uom?.name || item.measurement_unit))}</td>
     <td class="center">${escapeHtml(formatPakistaniNumber(item.quantity, 0))}</td>
     <td class="number">${money(item.saleUnitPrice)}</td>
     <td class="center">${money(discountedUnitPrice)}</td>
@@ -171,7 +178,9 @@ export const buildSaleInvoicePdfHtml = (
     table { width:100%; border-collapse:collapse; table-layout:fixed; } .items-table { font-size:11px; }
     .items-table thead { background:var(--primary); color:var(--primary-text); } .items-table th { padding:8px 6px; border:1px solid var(--primary); font-weight:700; }
     .items-table td { height:24px; padding:5.7px 6px; border:1px solid var(--border); line-height:1.15; vertical-align:middle; }
-    .items-table td:nth-child(2) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .items-table tr { break-inside:avoid; page-break-inside:avoid; }
+    .items-table td:nth-child(2) { overflow-wrap:anywhere; }
+    .items-table .item-warranty { margin-top:2px; color:var(--muted); font-size:10px; line-height:1.25; }
     .row-a { background:var(--row-a); } .row-b { background:var(--row-b); } .center { text-align:center; } .number { text-align:right; font-variant-numeric:tabular-nums; }
     .quantity-wrap { display:flex; justify-content:flex-start; margin-top:10px; } .quantity-table { width:260px; max-width:260px; font-size:12px; }
     .quantity-table td { padding:8px 10px; border:1px solid var(--border); background:var(--surface-muted); font-weight:700; }
@@ -201,7 +210,7 @@ export const buildSaleInvoicePdfHtml = (
   </div></div><div class="invoice-info"><div class="section-title">${escapeHtml(documentTitle)}</div><div class="info-list">
     ${renderInfoRow('Date', formatDocumentDate(invoice.invoiceDate, options.timeZone))}${renderInfoRow('Order No', orderNumber)}
   </div></div></section>
-  <table class="items-table"><colgroup><col style="width:8%"/><col style="width:42%"/><col style="width:6%"/><col style="width:8%"/><col style="width:10%"/><col style="width:15%"/><col style="width:11%"/></colgroup>
+  <table class="items-table"><colgroup><col style="width:6%"/><col style="width:46%"/><col style="width:6%"/><col style="width:7%"/><col style="width:10%"/><col style="width:14%"/><col style="width:11%"/></colgroup>
     <thead><tr><th>No.</th><th>Product</th><th>Unit</th><th>Qty</th><th>Unit Price</th><th>Discounted<br/>Unit Price</th><th>Amount</th></tr></thead><tbody>${rows.join('')}</tbody>
   </table>
   <div class="quantity-wrap"><table class="quantity-table"><colgroup><col style="width:75%"/><col style="width:25%"/></colgroup><tbody><tr><td>Total Quantity</td><td class="number">${escapeHtml(formatPakistaniNumber(overallQuantity, 0))}</td></tr></tbody></table></div>

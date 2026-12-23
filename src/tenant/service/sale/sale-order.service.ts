@@ -79,7 +79,7 @@ import {
   Transaction,
 } from 'src/tenant-db/entities/transaction.entity';
 import { DocumentTemplateRendererService } from '../document-template-renderer.service';
-import { normalizeWarranty } from '../../utils/normalize-warranty';
+import { getWarrantyPrintFields, normalizeWarranty } from '../../utils/normalize-warranty';
 
 const ORDER_NUMBER_PREFIX = 'SO';
 
@@ -1770,6 +1770,7 @@ export class SaleOrderService {
       this_bill: showBalanceDetails ? mappedOrder.totalAmount : '',
       items: mappedOrder.items.map((item) => ({
         ...item,
+        ...getWarrantyPrintFields(item.warranty),
         product_id:
           item.service?.code ||
           item.product?.skuCode ||
