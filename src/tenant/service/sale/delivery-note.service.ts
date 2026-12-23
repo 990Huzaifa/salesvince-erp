@@ -17,6 +17,7 @@ import {
 } from 'src/tenant-db/entities/sale-order.entity';
 import { Party, PartyType } from 'src/tenant-db/entities/party.entity';
 import { Business } from 'src/tenant-db/entities/business.entity';
+import { BusinessSettings } from 'src/tenant-db/entities/business-settings.entity';
 import { DocumentTemplateDocumentType } from 'src/master-db/entities/document-template-item.entity';
 import { PdfLogoService, PdfRendererService, safePdfFilenamePart } from 'src/common/pdf';
 import { ReferenceType } from 'src/tenant-db/entities/stock.entity';
@@ -1290,26 +1291,35 @@ export class DeliveryNoteService {
     clientIp?: string,
   ): Promise<{ buffer: Buffer; filename: string }> {
     const scopedBusinessId = this.assertBusinessId(businessId);
-    const [deliveryNote, business] = await Promise.all([
+    const [deliveryNote, business, settings] = await Promise.all([
       this.findDeliveryNoteForBusiness(tenantDb, scopedBusinessId, deliveryNoteId),
       tenantDb.getRepository(Business).findOne({
         where: { id: scopedBusinessId, deletedAt: IsNull() },
+      }),
+      tenantDb.getRepository(BusinessSettings).findOne({
+        where: { businessId: scopedBusinessId },
+        select: { warrantyEnabled: true },
       }),
     ]);
     if (!business) throw new NotFoundException('Business not found');
 
     const logoDataUri = await this.pdfLogoService.fetchLogoDataUri(business.logo);
     const note = this.mapDeliveryNote(deliveryNote);
+    const warrantyEnabled = settings?.warrantyEnabled === true;
     const templateNote = {
       ...note,
-      items: note.items.map((item) => ({
-        ...item,
-        product_name: item.service?.name || item.product?.name || '',
-        specification: item.productFlavour?.flavour?.name || '',
-        measurement_unit: item.uom?.name || '',
-        quantity: item.deliveredQuantity,
-        ...getWarrantyPrintFields(item.warranty),
-      })),
+      items: note.items.map((item) => {
+        const warranty = warrantyEnabled ? item.warranty : null;
+        return {
+          ...item,
+          warranty,
+          product_name: item.service?.name || item.product?.name || '',
+          specification: item.productFlavour?.flavour?.name || '',
+          measurement_unit: item.uom?.name || '',
+          quantity: item.deliveredQuantity,
+          ...getWarrantyPrintFields(warranty),
+        };
+      }),
     };
     const companyInfo = {
       name: business.name,
@@ -1326,7 +1336,7 @@ export class DeliveryNoteService {
         tenantDb,
         scopedBusinessId,
         DocumentTemplateDocumentType.DELIVERY_NOTE,
-        { deliveryNote: templateNote, companyInfo },
+        { deliveryNote: templateNote, companyInfo, warrantyEnabled },
         tenantId,
         clientIp,
         actorUserId,
@@ -1334,7 +1344,7 @@ export class DeliveryNoteService {
     } catch (error) {
       if (!(error instanceof NotFoundException)) throw error;
       const theme = await this.printThemeService.resolveForTenant(tenantId);
-      html = buildDeliveryNotePdfHtml(note, business, logoDataUri, new Date(), theme);
+      html = buildDeliveryNotePdfHtml(templateNote, business, logoDataUri, new Date(), theme);
     }
     const buffer = await this.pdfRendererService.renderHtmlToPdf({ html, enforceSinglePage: false });
 
