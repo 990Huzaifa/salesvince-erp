@@ -34,6 +34,7 @@ import { ReportReceivingService } from '../service/report/report-receiving.servi
 import { ReportProductSaleHistoryService } from '../service/report/report-product-sale-history.service';
 import { ReportProfitByInvoiceService } from '../service/report/report-profit-by-invoice.service';
 import { ReportProfitByCustomerService } from '../service/report/report-profit-by-customer.service';
+import { ReportBrandWiseSalePurchaseService } from '../service/report/report-brand-wise-sale-purchase.service';
 import { ReportGeneralLedgerQueryDto } from '../dto/report/report-ledger.query.dto';
 import { ReportTrialBalanceQueryDto } from '../dto/report/report-ledger.query.dto';
 import { ReportOutstandingDocumentsQueryDto } from '../dto/report/report-outstanding.query.dto';
@@ -68,6 +69,7 @@ import { ReportReceivingQueryDto } from '../dto/report/report-receiving.query.dt
 import { ReportProductSaleHistoryQueryDto } from '../dto/report/report-product-sale-history.query.dto';
 import { ReportProfitByInvoiceQueryDto } from '../dto/report/report-profit-by-invoice.query.dto';
 import { ReportProfitByCustomerQueryDto } from '../dto/report/report-profit-by-customer.query.dto';
+import { ReportBrandWiseSalePurchaseQueryDto } from '../dto/report/report-brand-wise-sale-purchase.query.dto';
 import { ReportPdfService } from '../service/report/report-pdf.service';
 
 @Controller('tenant/reports')
@@ -97,6 +99,7 @@ export class ReportController {
     private readonly reportProductSaleHistoryService: ReportProductSaleHistoryService,
     private readonly reportProfitByInvoiceService: ReportProfitByInvoiceService,
     private readonly reportProfitByCustomerService: ReportProfitByCustomerService,
+    private readonly reportBrandWiseSalePurchaseService: ReportBrandWiseSalePurchaseService,
     private readonly reportPdfService: ReportPdfService,
   ) {}
 
@@ -490,6 +493,31 @@ export class ReportController {
         endDate: query.endDate,
         partyId: query.partyId,
         cityId: query.cityId,
+      },
+      user.userId,
+    );
+  }
+
+  @Get('brand-wise-sale-purchase')
+  @RequirePermissions(
+    'VIEW_SALES_SUMMARY_REPORT',
+    'VIEW_PURCHASE_SUMMARY_REPORT',
+  )
+  getBrandWiseSalePurchaseReport(
+    @TenantConnection() tenantDb: DataSource,
+    @Req() req: Request,
+    @Query() query: ReportBrandWiseSalePurchaseQueryDto,
+  ) {
+    const user = req.user as TenantRequestUser;
+    return this.reportBrandWiseSalePurchaseService.getBrandWiseSalePurchase(
+      tenantDb,
+      user.businessId,
+      {
+        brandId: query.brandId,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        page: query.page ?? 1,
+        limit: query.limit ?? 50,
       },
       user.userId,
     );
