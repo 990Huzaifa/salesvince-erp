@@ -321,6 +321,34 @@ function voucher() {
     total(value('voucherAmountLabel'), money('amount'))), 'A5 landscape', value('voucherDocumentLabel'), 'voucher');
 }
 
+function deliveryNote() {
+  const path = 'deliveryNote';
+  const amounts = [`${path}.total`, `${path}.totalAmount`];
+  const fields = cards(
+    party('Deliver to', value(`${path}.customer.name`, `${path}.customerName`), value(`${path}.customer.address`), value(`${path}.customer.phone`)),
+    details('Delivery details',
+      field('Delivery note no.', bind(`${path}.deliveryNoteNumber`)),
+      field('Delivery date', date(`${path}.deliveryNoteDate`)),
+      field('Sale order', value(`${path}.saleOrder.orderNumber`)),
+      field('Status', value(`${path}.status`))),
+  );
+  const records = table(`${path}.items`, [
+    { label: 'S. No.', value: value('lineNumber'), width: '40px' },
+    { label: 'Description', value: description(['product_name', 'productName', 'product.name', 'service.name', 'name'], ['specification', 'productFlavour.flavour.name', 'flavour']) },
+    { label: 'Ordered', value: quantity('orderedQuantity'), width: '64px', right: true },
+    { label: 'Delivered', value: `${quantity('deliveredQuantity', 'quantity', 'qty')} ${value('measurement_unit', 'uom.name')}`, width: '88px', right: true },
+    { label: 'Unit price', value: money('unit_price', 'saleUnitPrice', 'rate'), width: '76px', right: true },
+    { label: amountHeading, value: money('total', 'totalAmount'), width: '104px', right: true, strong: true },
+  ], `<td></td><td>${value('documentTotals.itemCount')}</td><td></td><td class="right">${value('documentTotals.quantity')}</td><td></td>
+      <td class="right">${money(...amounts)}</td>`);
+  const totals = totalLine('Total', money('documentTotals.subtotal', ...amounts)) +
+    totalLine('Less discount', money(`${path}.totalDiscountAmount`, `${path}.total_discount`), true) +
+    totalLine('Tax', value(`documentNonzeroAmount.${path}.totalTaxAmount`, `documentNonzeroAmount.${path}.total_tax`), true) +
+    totalLine('Delivery', value(`documentNonzeroAmount.${path}.deliveryCost`, `documentNonzeroAmount.${path}.delivery_cost`), true) +
+    total('Total amount', money(...amounts), false);
+  return document('Delivery Note', bind(`${path}.deliveryNoteNumber`), fields + records + summary(words(...amounts), totals), 'A4', 'Delivery Note', 'line-items');
+}
+
 function warehouseSlip() {
   const fields = cards(party('Party', value('slip.partyName'), value('slip.partyCode')),
     details('Slip details', field('Source', value('slip.documentTypeLabel')), field('Date', date('slip.documentDate')),
@@ -434,6 +462,7 @@ const documentDefinitions = {
   [Type.SALE_INVOICE]: ['Sale Invoice', () => transaction('Sale Invoice', 'invoice')],
   [Type.PURCHASE_INVOICE]: ['Purchase Invoice', () => transaction('Purchase Invoice', 'invoice', true)],
   [Type.SALE_ORDER]: ['Sale Order', () => transaction('Sale Order', 'order')],
+  [Type.DELIVERY_NOTE]: ['Delivery Note', deliveryNote],
   [Type.PURCHASE_ORDER]: ['Purchase Order', () => transaction('Purchase Order', 'purchaseOrder', true)],
   [Type.WAREHOUSE_SLIP]: ['Warehouse Slip', warehouseSlip],
   [Type.GRN]: ['GRN', grn],

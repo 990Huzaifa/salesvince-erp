@@ -95,7 +95,7 @@ function buildReportRows(sections: ReportPdfDocument['sections']) {
 export function prepareDocumentTemplateData(data: TemplateData, namespace: string) {
   const report = data.report as ReportPdfDocument | undefined;
   const company = data.companyInfo as TemplateData | undefined;
-  const invoice = (data.invoice || data.order || data.purchaseOrder) as { items?: TemplateData[] } | undefined;
+  const invoice = (data.invoice || data.order || data.purchaseOrder || data.deliveryNote) as { items?: TemplateData[] } | undefined;
   const paySlip = data.paySlip as TemplateData | undefined;
   return {
     ...data,
