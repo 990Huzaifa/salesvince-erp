@@ -55,6 +55,11 @@ export class UpdateBusinessSettingsDto {
   showPurchaseUnitPriceInPos?: boolean;
 
   @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  warrantyEnabled?: boolean;
+
+  @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @IsObject()
   @Type(() => Object)

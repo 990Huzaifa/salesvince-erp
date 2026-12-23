@@ -52,6 +52,7 @@ export class BusinessSettingsService {
           defaultStateId: null,
           defaultCityId: null,
           showPurchaseUnitPriceInPos: false,
+          warrantyEnabled: false,
           extras: null,
         }),
       );
@@ -179,6 +180,10 @@ export class BusinessSettingsService {
 
     if (dto.showPurchaseUnitPriceInPos !== undefined) {
       row.showPurchaseUnitPriceInPos = dto.showPurchaseUnitPriceInPos;
+    }
+
+    if (dto.warrantyEnabled !== undefined) {
+      row.warrantyEnabled = dto.warrantyEnabled;
     }
 
     if (dto.extras !== undefined) {

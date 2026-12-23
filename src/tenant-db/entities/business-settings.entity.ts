@@ -68,6 +68,10 @@ export class BusinessSettings {
   @Column({ type: 'boolean', default: false })
   showPurchaseUnitPriceInPos: boolean;
 
+  /** When true, warranty is enabled for this business. */
+  @Column({ type: 'boolean', default: false })
+  warrantyEnabled: boolean;
+
   /** Forward-compatible bag for new defaults without schema churn. */
   @Column({ type: 'jsonb', nullable: true })
   extras: Record<string, unknown> | null;
