@@ -53,7 +53,7 @@ function invoiceTotals(items: TemplateData[], isPurchaseOrder: boolean) {
   const units = new Map<string, number>();
   let subtotal = 0;
   for (const item of items) {
-    const quantity = asNumber(item.quantity ?? item.qty) ?? 0;
+    const quantity = asNumber(item.quantity ?? item.qty ?? item.deliveredQuantity) ?? 0;
     const unit = String(item.measurement_unit ?? (item.uom as TemplateData | undefined)?.name ?? '');
     const unitPrice = asNumber(item.unit_price ?? (isPurchaseOrder ? item.purchaseUnitPrice : item.saleUnitPrice) ?? item.purchaseUnitPrice ?? item.rate);
     subtotal += unitPrice === undefined ? asNumber(item.total ?? item.totalAmount) ?? 0 : quantity * unitPrice;
