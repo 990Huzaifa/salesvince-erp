@@ -30,6 +30,9 @@ type SummaryQuery = {
   partyId?: string;
   cityId?: string;
   brandId?: string;
+  productId?: string;
+  page?: number;
+  limit?: number;
 };
 type LedgerQuery = { startDate?: string; endDate?: string; customerId?: string; vendorId?: string };
 type FinancialReportQuery = { startDate?: string; endDate?: string; customerId?: string };
@@ -311,20 +314,40 @@ export class ReportPdfService {
   }
 
   async generateSummaryPdf(db: DataSource, businessId: string, actorUserId: string, variant: 'sales' | 'purchase', query: SummaryQuery, tenantId?: string, clientIp?: string) {
+    const summaryQuery = {
+      startDate: query.startDate,
+      endDate: query.endDate,
+      partyId: query.partyId,
+      cityId: query.cityId,
+      brandId: query.brandId,
+      productId: query.productId,
+    };
     const data = variant === 'sales'
-      ? await this.reportService.getSalesSummaryReport(db, businessId, { ...query }, actorUserId)
-      : await this.reportService.getPurchaseSummaryReport(db, businessId, { ...query }, actorUserId);
+      ? await this.reportService.getSalesSummaryReport(db, businessId, summaryQuery, actorUserId)
+      : await this.reportService.getPurchaseSummaryReport(db, businessId, summaryQuery, actorUserId);
     const sales = variant === 'sales';
     const partyLabel = sales ? 'Party' : 'Vendor';
     const partyColumns: ReportPdfColumn[] = [{ key: 'partyCode', label: `${partyLabel} Code`, width: '14%' }, { key: 'partyName', label: `${partyLabel} Name`, width: '24%' }, { key: 'cityName', label: 'City', width: '15%' }, { key: 'invoiceCount', label: 'Invoices', width: '9%', align: 'center' }, { key: 'totalAmount', label: 'Amount', width: '14%', align: 'right', format: 'amount' }, { key: 'totalTaxAmount', label: 'Tax', width: '12%', align: 'right', format: 'amount' }, { key: 'totalDiscountAmount', label: 'Discount', width: '12%', align: 'right', format: 'amount' }];
     const cityColumns: ReportPdfColumn[] = [{ key: 'cityName', label: 'City', width: '28%' }, { key: 'invoiceCount', label: 'Invoices', width: '12%', align: 'center' }, { key: 'totalAmount', label: 'Amount', width: '20%', align: 'right', format: 'amount' }, { key: 'totalTaxAmount', label: 'Tax', width: '20%', align: 'right', format: 'amount' }, { key: 'totalDiscountAmount', label: 'Discount', width: '20%', align: 'right', format: 'amount' }];
     const brandColumns: ReportPdfColumn[] = [{ key: 'brandName', label: 'Brand', width: '28%' }, { key: 'invoiceCount', label: 'Invoices', width: '12%', align: 'center' }, { key: 'totalAmount', label: 'Amount', width: '20%', align: 'right', format: 'amount' }, { key: 'totalTaxAmount', label: 'Tax', width: '20%', align: 'right', format: 'amount' }, { key: 'totalDiscountAmount', label: 'Discount', width: '20%', align: 'right', format: 'amount' }];
+    const itemColumns: ReportPdfColumn[] = [{ key: 'productCode', label: 'Item Code', width: '10%' }, { key: 'productName', label: 'Item Name', width: '18%' }, { key: 'quantity', label: 'Qty', width: '7%', align: 'right' }, { key: 'uomName', label: 'Unit', width: '7%' }, { key: 'totalAmount', label: 'Amount', width: '11%', align: 'right', format: 'amount' }, { key: 'minRate', label: 'Min Rate', width: '9%', align: 'right', format: 'amount' }, { key: 'maxRate', label: 'Max Rate', width: '9%', align: 'right', format: 'amount' }, { key: 'avgRate', label: 'Avg Rate', width: '9%', align: 'right', format: 'amount' }, { key: 'purchaseAmount', label: 'Purchase', width: '11%', align: 'right', format: 'amount' }, { key: 'lastSaleDate', label: 'Last Sale', width: '9%' }];
+    const historyColumns: ReportPdfColumn[] = [{ key: 'saleDate', label: 'Sale Date', width: '12%' }, { key: 'invoiceNumber', label: 'Invoice', width: '14%' }, { key: 'partyName', label: 'Customer', width: '18%' }, { key: 'quantity', label: 'Qty', width: '8%', align: 'right' }, { key: 'uomName', label: 'Unit', width: '8%' }, { key: 'rate', label: 'Rate', width: '10%', align: 'right', format: 'amount' }, { key: 'totalAmount', label: 'Amount', width: '15%', align: 'right', format: 'amount' }, { key: 'purchaseAmount', label: 'Purchase', width: '15%', align: 'right', format: 'amount' }];
     const partyRows = data.partyWise || [];
     const brandRows = data.brandWise || [];
+    const itemRows = sales ? (data.itemWise || []) : [];
+    const historyRows = sales ? (data.itemSaleHistory || []) : [];
     const filteredParty = query.partyId ? partyRows.find((row) => row.partyId === query.partyId) : undefined;
     const filteredCity = query.cityId ? (data.cityWise || []).find((row) => row.cityId === query.cityId) : undefined;
     const filteredBrand = query.brandId ? brandRows.find((row) => row.brandId === query.brandId) : undefined;
-    return this.render(db, businessId, actorUserId, { layout: 'summary', title: sales ? 'Sales Summary' : 'Purchase Summary', filters: [{ label: 'Date Filter', value: dateFilterLabel(query.startDate, query.endDate) }, { label: 'Period', value: formatReportDateRange(data.period.startDate, data.period.endDate) }, { label: sales ? 'Customer' : 'Vendor', value: filteredParty?.partyName }, { label: 'City', value: filteredCity?.cityName }, { label: 'Brand', value: filteredBrand?.brandName }, { label: 'Scope', value: data.filters.scope || 'ALL' }], summary: [{ label: 'Invoices', value: data.totals.invoiceCount }, { label: 'Total Amount', value: money(data.totals.totalAmount) }, { label: 'Tax Amount', value: money(data.totals.totalTaxAmount) }, { label: 'Discount Amount', value: money(data.totals.totalDiscountAmount) }], sections: [{ title: `${partyLabel} Wise Summary`, columns: partyColumns, rows: asRows(partyRows), emptyMessage: `No ${partyLabel.toLowerCase()} wise summary found.` }, { title: 'City Wise Summary', columns: cityColumns, rows: asRows(data.cityWise || []), emptyMessage: 'No city wise summary found.' }, { title: 'Brand Wise Summary', columns: brandColumns, rows: asRows(brandRows), emptyMessage: 'No brand wise summary found.' }], footerRight: `${partyLabel} Count: ${data.meta.partyCount} | City Count: ${data.meta.cityCount} | Brand Count: ${data.meta.brandCount}` }, `${sales ? 'Sales' : 'Purchase'}-Summary`, tenantId, clientIp);
+    const filteredProduct = query.productId ? itemRows.find((row) => row.productId === query.productId) : undefined;
+    const sections = [
+      { title: `${partyLabel} Wise Summary`, columns: partyColumns, rows: asRows(partyRows), emptyMessage: `No ${partyLabel.toLowerCase()} wise summary found.` },
+      { title: 'City Wise Summary', columns: cityColumns, rows: asRows(data.cityWise || []), emptyMessage: 'No city wise summary found.' },
+      { title: 'Brand Wise Summary', columns: brandColumns, rows: asRows(brandRows), emptyMessage: 'No brand wise summary found.' },
+      ...(sales ? [{ title: 'Item Wise Summary', columns: itemColumns, rows: asRows(itemRows), emptyMessage: 'No item wise summary found.' }] : []),
+      ...(sales && query.productId ? [{ title: 'Product Sale History', columns: historyColumns, rows: asRows(historyRows), emptyMessage: 'No sale history found for this product.' }] : []),
+    ];
+    return this.render(db, businessId, actorUserId, { layout: 'summary', title: sales ? 'Sales Summary' : 'Purchase Summary', filters: [{ label: 'Date Filter', value: dateFilterLabel(query.startDate, query.endDate) }, { label: 'Period', value: formatReportDateRange(data.period.startDate, data.period.endDate) }, { label: sales ? 'Customer' : 'Vendor', value: filteredParty?.partyName }, { label: 'City', value: filteredCity?.cityName }, { label: 'Brand', value: filteredBrand?.brandName }, ...(sales ? [{ label: 'Product', value: filteredProduct ? `${filteredProduct.productName} (${filteredProduct.productCode})` : undefined }] : []), { label: 'Scope', value: data.filters.scope || 'ALL' }], summary: [{ label: 'Invoices', value: data.totals.invoiceCount }, { label: 'Total Amount', value: money(data.totals.totalAmount) }, { label: 'Tax Amount', value: money(data.totals.totalTaxAmount) }, { label: 'Discount Amount', value: money(data.totals.totalDiscountAmount) }], sections, footerRight: `${partyLabel} Count: ${data.meta.partyCount} | City Count: ${data.meta.cityCount} | Brand Count: ${data.meta.brandCount}${sales ? ` | Item Count: ${data.meta.itemCount}` : ''}` }, `${sales ? 'Sales' : 'Purchase'}-Summary`, tenantId, clientIp);
   }
 
   private async render(db: DataSource, businessId: string, actorUserId: string, input: ReportDocumentInput, filename: string, tenantId?: string, clientIp?: string, documentType = DocumentTemplateDocumentType.REPORT) {

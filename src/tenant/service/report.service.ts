@@ -15,6 +15,9 @@ import {
   SaleInvoice,
   SaleInvoiceItem,
 } from 'src/tenant-db/entities/sale-invoice.entity';
+import { SaleOrderItem } from 'src/tenant-db/entities/sale-order.entity';
+import { Product } from 'src/tenant-db/entities/product.entity';
+import { SaleItemType } from 'src/tenant-db/entities/sale-item-type';
 import {
   PurchaseInvoice,
   PurchaseInvoiceItem,
@@ -60,6 +63,7 @@ type InvoiceSummaryReportOptions = {
   partyId?: string;
   cityId?: string;
   brandId?: string;
+  productId?: string;
 } & PaginationOptions;
 
 type InvoiceSummaryTotals = {
@@ -100,6 +104,55 @@ type InvoiceSummaryFilters = {
   partyId?: string;
   cityId?: string;
   brandId?: string;
+  productId?: string;
+};
+
+type InvoiceSummaryItemWiseRow = {
+  productId: string;
+  productCode: string;
+  productName: string;
+  uomId: string | null;
+  uomName: string | null;
+  quantity: number;
+  totalAmount: number;
+  minRate: number;
+  maxRate: number;
+  avgRate: number;
+  purchaseAmount: number;
+  saleCount: number;
+  lastSaleDate: string | null;
+};
+
+type InvoiceSummarySaleHistoryRow = {
+  id: string;
+  saleDate: string | null;
+  invoiceNumber: string;
+  partyName: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  quantity: number;
+  uomName: string | null;
+  rate: number;
+  totalAmount: number;
+  purchaseAmount: number;
+};
+
+type SalesItemLineRow = {
+  id: string;
+  invoiceNumber: string;
+  invoiceDate: Date | string;
+  saleOrderId: string;
+  partyName: string;
+  productId: string;
+  productCode: string | null;
+  productName: string | null;
+  uomId: string | null;
+  uomName: string | null;
+  productFlavourId: string | null;
+  quantity: string | number;
+  saleUnitPrice: string | number;
+  totalAmount: string | number;
 };
 
 type CostSnapshot = {
@@ -378,22 +431,35 @@ export class ReportService {
         cityId: filters.cityId,
       });
     }
-    if (filters.brandId && kind) {
+    if ((filters.brandId || filters.productId) && kind) {
       const itemTable =
         kind === 'SALE' ? 'sale_invoice_items' : 'purchase_invoice_items';
       const invoiceFk =
         kind === 'SALE' ? 'saleInvoiceId' : 'purchaseInvoiceId';
+      const itemConditions = [
+        `item_filter."${invoiceFk}" = ${alias}.id`,
+        `item_filter."deletedAt" IS NULL`,
+      ];
+      const itemParams: Record<string, string> = {};
+
+      if (filters.productId) {
+        itemConditions.push(`item_filter."productId" = :productId`);
+        itemParams.productId = filters.productId;
+      }
+      if (filters.brandId) {
+        itemConditions.push(`item_product."brandId" = :brandId`);
+        itemParams.brandId = filters.brandId;
+      }
+
       qb.andWhere(
         `EXISTS (
           SELECT 1
-          FROM ${itemTable} brand_item
-          INNER JOIN products brand_product
-            ON brand_product.id = brand_item."productId"
-          WHERE brand_item."${invoiceFk}" = ${alias}.id
-            AND brand_item."deletedAt" IS NULL
-            AND brand_product."brandId" = :brandId
+          FROM ${itemTable} item_filter
+          INNER JOIN products item_product
+            ON item_product.id = item_filter."productId"
+          WHERE ${itemConditions.join('\n            AND ')}
         )`,
-        { brandId: filters.brandId },
+        itemParams,
       );
     }
 
@@ -429,6 +495,11 @@ export class ReportService {
     }
     if (filters.brandId) {
       qb.andWhere('product.brandId = :brandId', { brandId: filters.brandId });
+    }
+    if (filters.productId) {
+      qb.andWhere('item.productId = :productId', {
+        productId: filters.productId,
+      });
     }
 
     return qb;
@@ -516,6 +587,9 @@ export class ReportService {
     const partyId = options.partyId?.trim() || undefined;
     const cityId = options.cityId?.trim() || undefined;
     const brandId = options.brandId?.trim() || undefined;
+    const productId =
+      kind === 'SALE' ? options.productId?.trim() || undefined : undefined;
+    const itemScoped = Boolean(brandId || productId);
     const partyRelation = kind === 'SALE' ? 'customer' : 'vendor';
     const allowedPartyTypes =
       kind === 'SALE'
@@ -530,6 +604,9 @@ export class ReportService {
         allowedPartyTypes,
       );
     }
+    if (productId) {
+      await this.assertSummaryProduct(tenantDb, scopedBusinessId, productId);
+    }
 
     const filters: InvoiceSummaryFilters = {
       startDate,
@@ -537,6 +614,7 @@ export class ReportService {
       partyId,
       cityId,
       brandId,
+      productId,
     };
     const Entity = kind === 'SALE' ? SaleInvoice : PurchaseInvoice;
 
@@ -549,7 +627,7 @@ export class ReportService {
     const itemBaseQb = () =>
       this.createInvoiceSummaryItemQb(tenantDb, kind, partyRelation);
 
-    const totalsRow = brandId
+    const totalsRow = itemScoped
       ? await this.applyInvoiceSummaryItemFilters(
           itemBaseQb()
             .select('COUNT(DISTINCT invoice.id)', 'invoiceCount')
@@ -571,7 +649,7 @@ export class ReportService {
           kind,
         ).getRawOne<InvoiceSummaryAggregateRow>();
 
-    const partyRows = brandId
+    const partyRows = itemScoped
       ? await this.applyInvoiceSummaryItemFilters(
           itemBaseQb()
             .select('party.id', 'partyId')
@@ -623,7 +701,7 @@ export class ReportService {
           .orderBy('COALESCE(SUM(invoice.totalAmount), 0)', 'DESC')
           .getRawMany<InvoiceSummaryPartyRow>();
 
-    const cityRows = brandId
+    const cityRows = itemScoped
       ? await this.applyInvoiceSummaryItemFilters(
           itemBaseQb()
             .select('party.cityId', 'cityId')
@@ -687,7 +765,7 @@ export class ReportService {
       ...cityRows.map((row) => row.cityId),
     ]);
 
-    const returnLines =
+    const loadedReturnLines =
       kind === 'SALE'
         ? await loadApprovedSaleReturnLines(tenantDb, scopedBusinessId, {
             startDate: startDate ?? undefined,
@@ -703,6 +781,9 @@ export class ReportService {
             cityId,
             brandId,
           });
+    const returnLines = productId
+      ? loadedReturnLines.filter((line) => line.productId === productId)
+      : loadedReturnLines;
 
     const partyWiseAll = partyRows.map((row) => ({
       partyId: row.partyId,
@@ -748,17 +829,42 @@ export class ReportService {
       this.subtractReturnTotalsFromAggregate(totalsRow, returnLines),
     );
 
+    const itemWiseBundle =
+      kind === 'SALE'
+        ? await this.buildSalesItemWise(
+            tenantDb,
+            scopedBusinessId,
+            filters,
+            returnLines,
+          )
+        : { itemWise: [], saleHistory: [] };
+
     const partyPage = this.applyListPagination(partyWiseAll, options);
     const cityPage = this.applyListPagination(cityWiseAll, options);
     const brandPage = this.applyListPagination(brandWiseAll, options);
+    const itemPage = this.applyListPagination(itemWiseBundle.itemWise, options);
+    const historyPage = this.applyListPagination(
+      productId ? itemWiseBundle.saleHistory : [],
+      options,
+    );
+    const listTotal = Math.max(
+      partyPage.meta.total,
+      cityPage.meta.total,
+      brandPage.meta.total,
+      itemPage.meta.total,
+      historyPage.meta.total,
+    );
+    const listLimit = Number(partyPage.meta.limit ?? options.limit ?? listTotal) || 1;
 
-    const scope = partyId
-      ? 'PARTY'
-      : brandId
-        ? 'BRAND'
-        : cityId
-          ? 'CITY'
-          : 'ALL';
+    const scope = productId
+      ? 'PRODUCT'
+      : partyId
+        ? 'PARTY'
+        : brandId
+          ? 'BRAND'
+          : cityId
+            ? 'CITY'
+            : 'ALL';
 
     await this.activityLogService.recordActivityLog(tenantDb, {
       actorId: actorUserId,
@@ -771,6 +877,7 @@ export class ReportService {
         partyId: partyId ?? null,
         cityId: cityId ?? null,
         brandId: brandId ?? null,
+        productId: productId ?? null,
         totals,
       },
     });
@@ -785,19 +892,274 @@ export class ReportService {
         partyId: partyId ?? null,
         cityId: cityId ?? null,
         brandId: brandId ?? null,
+        productId: productId ?? null,
         scope,
       },
       partyWise: partyPage.items,
       cityWise: cityPage.items,
       brandWise: brandPage.items,
+      itemWise: itemPage.items,
+      itemSaleHistory: historyPage.items,
       meta: {
         partyCount: partyPage.meta.total,
         cityCount: cityPage.meta.total,
         brandCount: brandPage.meta.total,
+        itemCount: itemPage.meta.total,
+        saleHistoryCount: historyPage.meta.total,
         page: partyPage.meta.page,
         limit: partyPage.meta.limit,
+        total: listTotal,
+        lastPage: Math.max(1, Math.ceil(listTotal / listLimit) || 1),
       },
     };
+  }
+
+  private async assertSummaryProduct(
+    tenantDb: DataSource,
+    businessId: string,
+    productId: string,
+  ): Promise<Product> {
+    const product = await tenantDb.getRepository(Product).findOne({
+      where: {
+        id: productId,
+        businessId,
+        isDelete: false,
+      },
+    });
+
+    if (!product) {
+      throw new BadRequestException('Product not found');
+    }
+
+    return product;
+  }
+
+  private async buildSalesItemWise(
+    tenantDb: DataSource,
+    businessId: string,
+    filters: InvoiceSummaryFilters,
+    returnLines: MatchedReturnLine[],
+  ): Promise<{
+    itemWise: InvoiceSummaryItemWiseRow[];
+    saleHistory: InvoiceSummarySaleHistoryRow[];
+  }> {
+    const saleLines = await this.applyInvoiceSummaryItemFilters(
+      this.createInvoiceSummaryItemQb(tenantDb, 'SALE', 'customer')
+        .leftJoin('item.uom', 'uom')
+        .select('item.id', 'id')
+        .addSelect('invoice.invoiceNumber', 'invoiceNumber')
+        .addSelect('invoice.invoiceDate', 'invoiceDate')
+        .addSelect('invoice.saleOrderId', 'saleOrderId')
+        .addSelect('party.name', 'partyName')
+        .addSelect('product.id', 'productId')
+        .addSelect('product.skuCode', 'productCode')
+        .addSelect('product.name', 'productName')
+        .addSelect('item.uomId', 'uomId')
+        .addSelect('uom.name', 'uomName')
+        .addSelect('item.productFlavourId', 'productFlavourId')
+        .addSelect('item.quantity', 'quantity')
+        .addSelect('item.saleUnitPrice', 'saleUnitPrice')
+        .addSelect('item.totalAmount', 'totalAmount'),
+      businessId,
+      filters,
+    )
+      .andWhere('item.productId IS NOT NULL')
+      .andWhere('(item.itemType IS NULL OR item.itemType = :itemType)', {
+        itemType: SaleItemType.PRODUCT,
+      })
+      .orderBy('invoice.invoiceDate', 'DESC')
+      .addOrderBy('invoice.createdAt', 'DESC')
+      .getRawMany<SalesItemLineRow>();
+
+    const saleOrderIds = [
+      ...new Set(
+        saleLines
+          .map((line) => line.saleOrderId)
+          .filter((saleOrderId): saleOrderId is string => Boolean(saleOrderId)),
+      ),
+    ];
+    const orderItems = saleOrderIds.length
+      ? await tenantDb.getRepository(SaleOrderItem).find({
+          where: { saleOrderId: In(saleOrderIds) },
+        })
+      : [];
+
+    const costByOrderLine = new Map<string, CostSnapshot>();
+    for (const item of orderItems) {
+      if (!item.productId || !item.uomId) {
+        continue;
+      }
+      const key = `${item.saleOrderId}:${this.saleLineKey(
+        item.productId,
+        item.uomId,
+        item.productFlavourId,
+      )}`;
+      const existing = costByOrderLine.get(key) ?? {
+        purchaseUnitPrice: 0,
+        quantity: 0,
+      };
+      const quantity = Number(item.quantity ?? 0);
+      const previousCost = existing.purchaseUnitPrice * existing.quantity;
+      const nextCost = Number(item.purchaseUnitPrice ?? 0) * quantity;
+      const nextQuantity = existing.quantity + quantity;
+      costByOrderLine.set(key, {
+        purchaseUnitPrice:
+          nextQuantity > 0
+            ? this.roundAmount((previousCost + nextCost) / nextQuantity)
+            : 0,
+        quantity: nextQuantity,
+      });
+    }
+
+    const itemBuckets = new Map<
+      string,
+      InvoiceSummaryItemWiseRow & {
+        rateWeight: number;
+        rateTotal: number;
+      }
+    >();
+    const saleHistory: InvoiceSummarySaleHistoryRow[] = [];
+
+    for (const line of saleLines) {
+      const quantity = Number(line.quantity ?? 0);
+      const rate = this.roundAmount(Number(line.saleUnitPrice ?? 0));
+      const amount = this.roundAmount(Number(line.totalAmount ?? 0));
+      const costSnapshot = costByOrderLine.get(
+        `${line.saleOrderId}:${this.saleLineKey(
+          line.productId,
+          line.uomId ?? '',
+          line.productFlavourId,
+        )}`,
+      );
+      const purchaseAmount = this.roundAmount(
+        (costSnapshot?.purchaseUnitPrice ?? 0) * quantity,
+      );
+      const saleDate = this.formatReportDateOnly(line.invoiceDate);
+      const bucketKey = `${line.productId}:${line.uomId ?? ''}`;
+      const existing = itemBuckets.get(bucketKey) ?? {
+        productId: line.productId,
+        productCode: line.productCode?.trim() || '-',
+        productName: line.productName?.trim() || '-',
+        uomId: line.uomId,
+        uomName: line.uomName?.trim() || null,
+        quantity: 0,
+        totalAmount: 0,
+        minRate: rate,
+        maxRate: rate,
+        avgRate: 0,
+        purchaseAmount: 0,
+        saleCount: 0,
+        lastSaleDate: saleDate,
+        rateWeight: 0,
+        rateTotal: 0,
+      };
+
+      existing.quantity += quantity;
+      existing.totalAmount = this.roundAmount(existing.totalAmount + amount);
+      existing.minRate = Math.min(existing.minRate, rate);
+      existing.maxRate = Math.max(existing.maxRate, rate);
+      existing.purchaseAmount = this.roundAmount(
+        existing.purchaseAmount + purchaseAmount,
+      );
+      existing.saleCount += 1;
+      existing.rateWeight += quantity;
+      existing.rateTotal += rate * quantity;
+      if (
+        saleDate &&
+        (!existing.lastSaleDate || saleDate > existing.lastSaleDate)
+      ) {
+        existing.lastSaleDate = saleDate;
+      }
+      itemBuckets.set(bucketKey, existing);
+
+      saleHistory.push({
+        id: line.id,
+        saleDate,
+        invoiceNumber: line.invoiceNumber,
+        partyName: line.partyName,
+        productId: line.productId,
+        productCode: line.productCode?.trim() || '-',
+        productName: line.productName?.trim() || '-',
+        quantity,
+        uomName: line.uomName?.trim() || null,
+        rate,
+        totalAmount: amount,
+        purchaseAmount,
+      });
+    }
+
+    for (const line of returnLines) {
+      const bucketKey = `${line.productId}:${line.uomId ?? ''}`;
+      const existing = itemBuckets.get(bucketKey);
+      if (!existing) {
+        continue;
+      }
+      existing.quantity -= Number(line.quantity ?? 0);
+      existing.totalAmount = this.roundAmount(
+        existing.totalAmount - Number(line.grossAmount ?? 0),
+      );
+      existing.purchaseAmount = this.roundAmount(
+        existing.purchaseAmount - Number(line.costAmount ?? 0),
+      );
+    }
+
+    const itemWise = [...itemBuckets.values()]
+      .map((row) => ({
+        productId: row.productId,
+        productCode: row.productCode,
+        productName: row.productName,
+        uomId: row.uomId,
+        uomName: row.uomName,
+        quantity: this.roundQty(row.quantity),
+        totalAmount: this.roundAmount(row.totalAmount),
+        minRate: this.roundAmount(row.minRate),
+        maxRate: this.roundAmount(row.maxRate),
+        avgRate:
+          row.rateWeight > 0
+            ? this.roundAmount(row.rateTotal / row.rateWeight)
+            : 0,
+        purchaseAmount: this.roundAmount(row.purchaseAmount),
+        saleCount: row.saleCount,
+        lastSaleDate: row.lastSaleDate,
+      }))
+      .filter((row) => row.quantity !== 0 || row.totalAmount !== 0)
+      .sort((left, right) => right.totalAmount - left.totalAmount);
+
+    return { itemWise, saleHistory };
+  }
+
+  private roundQty(value: number): number {
+    return Math.round(value * 1000) / 1000;
+  }
+
+  private formatReportDateOnly(
+    value: Date | string | null | undefined,
+  ): string | null {
+    if (value == null) {
+      return null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+        return trimmed.slice(0, 10);
+      }
+      const parsed = new Date(trimmed);
+      if (Number.isNaN(parsed.getTime())) {
+        return null;
+      }
+      return this.toLocalDateString(parsed);
+    }
+    if (Number.isNaN(value.getTime())) {
+      return null;
+    }
+    return this.toLocalDateString(value);
+  }
+
+  private toLocalDateString(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
 
   private profitGroupKey(

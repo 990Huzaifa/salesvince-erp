@@ -276,6 +276,7 @@ export class TenantUtilityService {
         id: true,
         name: true,
         skuCode: true,
+        brandId: true,
       },
       relations: {
         pricing: {
@@ -292,6 +293,7 @@ export class TenantUtilityService {
         id: product.id,
         name: product.name,
         skuCode: product.skuCode,
+        brandId: product.brandId ?? null,
         flavours: product.flavours,
         pricing: (product.pricing ?? []).map((row) =>
           this.mapProductPricingRow(row),

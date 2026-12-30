@@ -548,6 +548,7 @@ export class ReportController {
         partyId: query.partyId,
         cityId: query.cityId,
         brandId: query.brandId,
+        productId: query.productId,
         page: query.page ?? 1,
         limit: query.limit ?? 20,
       },

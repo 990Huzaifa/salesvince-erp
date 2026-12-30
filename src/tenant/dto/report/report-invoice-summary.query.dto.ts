@@ -13,4 +13,8 @@ export class ReportInvoiceSummaryQueryDto extends ReportDateRangeQueryDto {
   @IsOptional()
   @IsUUID()
   brandId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  productId?: string;
 }
